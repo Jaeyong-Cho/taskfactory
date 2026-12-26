@@ -33,6 +33,47 @@ unlinked() { # unlinked: open specs, each with the tickets of its subproject tha
       | select(length > 0) | "\($spec.uuid[0:8])  \($spec.description)  misses: \(join(" "))"'
 }
 
+RESULT='Attach files that show the result, such as a screenshot of the running app or the test output:
+scripts/ticket-gate.sh finish <uuid> "<outcome>" <file>...'
+
+ticket() { # ticket <uuid>: the full uuid of an open ticket of this repo
+  local id=''
+  [[ ! $1 =~ ^[0-9a-f]{8}(-[0-9a-f-]{27})?$ ]] || id=$(tickets "uuid:$1" | jq -r '.[].uuid')
+  [[ -n $id ]] || { printf '%s is not the uuid of an open taskfactory ticket.\n' "$1" >&2; return 1; }
+  echo "$id"
+}
+
+attachments() { # attachments <uuid>: where its files are kept. Worktrees and scratch directories get removed.
+  local data
+  data=$(task _get rc.data.location)
+  echo "${data/#\~/$HOME}/attachments/$1"
+}
+
+attach() { # attach <full uuid> <note> [<file>...]: copy the files and annotate the ticket with them
+  local id=$1 text=$2 dir file copy
+  shift 2
+  [[ $text == *[![:space:]]* ]] || { echo 'Say what the result is.' >&2; return 1; }
+  for file; do
+    [[ -f $file && -s $file ]] || { printf '%s is not a file with content.\n' "$file" >&2; return 1; }
+  done
+  if (($#)); then
+    dir=$(attachments "$id")
+    mkdir -p "$dir"
+    dir=$(mktemp -d "$dir/$(date +%Y%m%d-%H%M%S)-XXXX") # a later file of the same name keeps the earlier one
+  fi
+  for file; do
+    copy=$dir/$(basename "$file")
+    [[ ! -e $copy ]] || { printf 'Two files are named %s. Rename one.\n' "$(basename "$file")" >&2; return 1; }
+    cp "$file" "$copy"
+    # The app shows a line that is only an image's path as the image, and opens a link to a file.
+    case $(tr '[:upper:]' '[:lower:]' <<<"${copy##*.}") in
+    png | jpg | jpeg | gif | webp | bmp | tif | tiff | svg) text+=$'\n'$copy ;;
+    *) text+=$'\n'"[$(basename "$file")](<$copy>)" ;;
+    esac
+  done
+  task rc.confirmation=off "$id" annotate -- "$text"
+}
+
 case "${1:-}" in
 list) # SessionStart hook
   git config core.hooksPath .githooks
@@ -58,6 +99,32 @@ edit) # PreToolUse hook: exit 2 refuses the edit
   fi
   ;;
 
+bash) # PreToolUse hook: exit 2 refuses `task ... done` on a ticket of this repo
+  command=$(jq -r .tool_input.command)
+  jq -en --arg c "$command" '$c | test("(^|[\n;&|(]|\\b(do|then|else)\\b)[ \t]*(\\w+=\\S*[ \t]+)*task([ \t]+(?!(--|annotate|add|log)[ \t])[^\\s;&|]+)+[ \t]+done($|[\\s;&|)])")' >/dev/null || exit 0
+  # Only uuids of other projects: not this repo's concern. A numeric id or a variable may be.
+  ids=$(grep -oE '\b[0-9a-f]{8}\b' <<<"$command" || true)
+  if [[ -n $ids ]] && ! tickets | jq -r '.[].uuid[0:8]' | grep -xF "$ids" >/dev/null; then exit 0; fi
+  printf 'A ticket closes with its result attached, not with `task done`.\n%s\n' "$RESULT" >&2
+  exit 2
+  ;;
+
+attach) # attach <uuid> <note> [<file>...]
+  id=$(ticket "${2:-}")
+  attach "$id" "${3:-}" "${@:4}"
+  ;;
+
+finish) # finish <uuid> <outcome> [<file>...]: attach the result and complete the ticket
+  id=$(ticket "${2:-}")
+  if (($# < 4)) && [[ $(tickets "uuid:$id" | jq -r '.[].annotations[]?.description') != *"/attachments/$id/"* ]] &&
+    [[ -n $(git log --all --grep="^Ticket: *${id:0:8}" --format=%h -- :/src) ]]; then
+    printf 'Ticket %s changes src/ but has no file attached.\n%s\n' "${id:0:8}" "$RESULT" >&2
+    exit 1
+  fi
+  attach "$id" "${3:-}" "${@:4}"
+  task rc.confirmation=off "$id" done
+  ;;
+
 stop) # Stop hook: ask once to close a ticket whose work is committed
   [[ $(jq -r .stop_hook_active) == true ]] && exit 0
   [[ -z $(git status --porcelain) ]] || exit 0
@@ -69,8 +136,8 @@ stop) # Stop hook: ask once to close a ticket whose work is committed
   [[ -n $open ]] || exit 0
   jq -n --arg open "$open" '{decision: "block", reason:
     ("These tickets are committed but still started:\n" + $open +
-     "\nIf this session finished one, annotate the outcome and run: task rc.confirmation=off <uuid> done" +
-     "\nIf only a human check is left: task rc.confirmation=off <uuid> stop, then modify +ready-for-human -ready-for-agent" +
+     "\nIf this session finished one, attach its result (screenshot, test output) and close it: scripts/ticket-gate.sh finish <uuid> \"<outcome>\" <file>..." +
+     "\nIf only a human check is left: scripts/ticket-gate.sh attach <uuid> \"<what is left>\" <file>..., then task rc.confirmation=off <uuid> stop, then modify +ready-for-human -ready-for-agent" +
      "\nIf work remains, or another session owns it, leave it started and say so.")}'
   ;;
 
@@ -118,7 +185,7 @@ history) # CI: every commit since the baseline names a ticket
   ;;
 
 *)
-  echo 'usage: ticket-gate.sh list | edit | stop | commit-msg <file> | post-merge | history [<range>]' >&2
+  echo 'usage: ticket-gate.sh list | edit | bash | attach <uuid> <note> [<file>...] | finish <uuid> <outcome> [<file>...] | stop | commit-msg <file> | post-merge | history [<range>]' >&2
   exit 64
   ;;
 esac

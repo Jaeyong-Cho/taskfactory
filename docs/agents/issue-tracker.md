@@ -24,13 +24,14 @@ Issues and specs for this repo live as Taskwarrior tasks. Use the `task` CLI for
 - **Claim**: `task rc.confirmation=off <uuid> start`, before any work.
 - **Commit**: add the trailer `Ticket: <uuid>`, naming the started ticket, beside any `Co-Authored-By` line.
 - **Comment**: `task rc.confirmation=off <uuid> annotate -- "<text>"`.
+- **Attach a result**: `scripts/ticket-gate.sh attach <uuid> "<note>" <file>...`. It copies the files to `attachments/<uuid>/` in Taskwarrior's data directory, so they outlive the worktree, and links them in a comment. Attach what shows the result: a screenshot of the running app for a visible change, otherwise the test or command output.
 - **Replace the body**: `task rc.confirmation=off <uuid> denotate "<first line of the body>"`, then annotate with the new body.
 - **Labels**: labels are tags. `task rc.confirmation=off <uuid> modify +<label> -<label>`.
-- **Close**: as soon as the work is committed, comment with the outcome, then `task rc.confirmation=off <uuid> done`. If only a human check is left, `stop` it and swap `+ready-for-human -ready-for-agent` instead. Close the spec once all its tickets are completed.
+- **Close**: as soon as the work is committed, `scripts/ticket-gate.sh finish <uuid> "<outcome>" <file>...`. It attaches the result and completes the ticket. The files are required when the ticket's commits change `src/`. If only a human check is left, **attach** the result, `stop` the ticket and swap `+ready-for-human -ready-for-agent` instead. Close the spec the same way, once all its tickets are completed.
 
 ## Triage labels
 
-Tags use the canonical role names: `needs-triage`, `needs-info`, `ready-for-agent`, `ready-for-human`, `wontfix`. For `wontfix`, add the tag, then close the task.
+Tags use the canonical role names: `needs-triage`, `needs-info`, `ready-for-agent`, `ready-for-human`, `wontfix`. For `wontfix`, add the tag, then close the task with the reason as its outcome.
 
 ## When a skill says "publish to the issue tracker"
 
@@ -47,4 +48,4 @@ Used by `/wayfinder`.
 - **Map**: a task tagged `+wayfinder:map` in the subproject `taskfactory.<effort-slug>`, with the map as its body.
 - **Child ticket**: a task in the same subproject, tagged `+ticket` and `+wayfinder:<type>`.
 - **Blocking, frontier, claim**: as in **Operations**.
-- **Resolve**: comment with the answer, complete the ticket, then replace the map's body with one that adds the pointer to Decisions so far.
+- **Resolve**: **close** the ticket with the answer as its outcome, then replace the map's body with one that adds the pointer to Decisions so far.
