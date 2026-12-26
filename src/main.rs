@@ -23,6 +23,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use taskfactory::filter::Filter;
 use taskfactory::refresh::{self, Config, ErrorKind, State};
+use taskfactory::stats::Period;
 
 actions!(taskfactory, [Quit, Refresh]);
 
@@ -151,6 +152,8 @@ struct Taskfactory {
     filter: Filter,
     /// Whether the graphs replace the table.
     show_stats: bool,
+    /// The span the statistics are counted in.
+    period: Period,
     /// The projects and tags of the `State` to pick from, with their Task counts.
     projects: Vec<(String, usize)>,
     tags: Vec<(String, usize)>,
@@ -197,6 +200,7 @@ impl Taskfactory {
             loading: false,
             filter: Filter::default(),
             show_stats: false,
+            period: Period::Week,
             projects: Vec::new(),
             tags: Vec::new(),
             folded: HashSet::new(),
@@ -375,7 +379,18 @@ impl Render for Taskfactory {
             .child(Input::new(&self.search).small().cleanable(true).w(px(220.)));
         let weeks = self
             .show_stats
-            .then(|| taskfactory::stats::weekly(&self.state.tasks, Local::now(), graphs::WEEKS));
+            .then(|| taskfactory::stats::bucketed(&self.state.tasks, Local::now(), self.period));
+        let picker = h_flex().gap_1().children(Period::ALL.map(|period| {
+            Button::new(period.name())
+                .ghost()
+                .small()
+                .label(period.name())
+                .selected(self.period == period)
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.period = period;
+                    cx.notify();
+                }))
+        }));
         let main = v_flex().flex_1().min_w_0().child(toolbar).child(
             v_flex()
                 .flex_1()
@@ -390,9 +405,12 @@ impl Render for Taskfactory {
                 )
                 .children(error)
                 .children(notice.filter(|_| !self.show_stats))
-                .children(
-                    weeks.map(|weeks| div().flex_1().min_h_0().child(graphs::panel(&weeks, cx))),
-                )
+                .children(weeks.map(|weeks| {
+                    div()
+                        .flex_1()
+                        .min_h_0()
+                        .child(graphs::panel(self.period, &weeks, picker, cx))
+                }))
                 .when(!empty && !self.show_stats, |view| {
                     view.child(
                         div()

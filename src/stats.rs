@@ -1,35 +1,105 @@
-//! Counts the Tasks created and completed per week, and how long the completed ones took.
-//! Independent of GPUI.
+//! Counts the Tasks created and completed per day, week, month or year, and how long the
+//! completed ones took. Independent of GPUI.
 
-use chrono::{DateTime, Datelike as _, Duration, Local, NaiveDate};
+use chrono::{DateTime, Datelike as _, Duration, Local, Months, NaiveDate};
 
 use crate::refresh::Task;
 
-/// One week, Monday to Sunday.
+/// The length of the spans the Tasks are counted in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Period {
+    Day,
+    /// Monday to Sunday.
+    Week,
+    Month,
+    Year,
+}
+
+impl Period {
+    pub const ALL: [Period; 4] = [Period::Day, Period::Week, Period::Month, Period::Year];
+
+    /// The first day of the span holding `date`.
+    fn start(self, date: NaiveDate) -> NaiveDate {
+        match self {
+            Period::Day => date,
+            Period::Week => date - Duration::days(i64::from(date.weekday().num_days_from_monday())),
+            Period::Month => date.with_day(1).expect("every month has a first day"),
+            Period::Year => date.with_ordinal(1).expect("every year has a first day"),
+        }
+    }
+
+    /// The start of the span `back` spans before the one starting at `start`.
+    fn back(self, start: NaiveDate, back: u32) -> NaiveDate {
+        match self {
+            Period::Day => start - Duration::days(i64::from(back)),
+            Period::Week => start - Duration::weeks(i64::from(back)),
+            Period::Month => start - Months::new(back),
+            Period::Year => start - Months::new(back * 12),
+        }
+    }
+
+    /// How many spans the charts reach back.
+    pub fn count(self) -> usize {
+        match self {
+            Period::Day => 14,
+            Period::Week => 12,
+            Period::Month => 12,
+            Period::Year => 5,
+        }
+    }
+
+    /// The span's name, as the user picks it.
+    pub fn name(self) -> &'static str {
+        match self {
+            Period::Day => "일별",
+            Period::Week => "주별",
+            Period::Month => "월별",
+            Period::Year => "년별",
+        }
+    }
+
+    /// The unit that follows a count of spans.
+    pub fn unit(self) -> &'static str {
+        match self {
+            Period::Day => "일",
+            Period::Week => "주",
+            Period::Month => "개월",
+            Period::Year => "년",
+        }
+    }
+
+    /// The chart label of the span starting at `start`.
+    pub fn label(self, start: NaiveDate) -> String {
+        match self {
+            Period::Day | Period::Week => start.format("%m/%d"),
+            Period::Month => start.format("%y/%m"),
+            Period::Year => start.format("%Y"),
+        }
+        .to_string()
+    }
+}
+
+/// One span of a `Period`.
 #[derive(Clone, Debug, PartialEq)]
-pub struct Week {
-    /// Its Monday.
+pub struct Bucket {
+    /// Its first day.
     pub start: NaiveDate,
-    /// Tasks whose `entry` falls in the week.
+    /// Tasks whose `entry` falls in the span.
     pub created: usize,
-    /// Tasks whose `end` falls in the week.
+    /// Tasks whose `end` falls in the span.
     pub completed: usize,
-    /// Of those completed in the week, from creation to completion. `None` if there are none.
+    /// Of those completed in the span, from creation to completion. `None` if there are none.
     pub average: Option<Duration>,
 }
 
-fn monday(date: NaiveDate) -> NaiveDate {
-    date - Duration::days(i64::from(date.weekday().num_days_from_monday()))
-}
-
-/// The last `weeks` weeks up to the one holding `now`, the oldest first.
-pub fn weekly(tasks: &[Task], now: DateTime<Local>, weeks: usize) -> Vec<Week> {
-    let last = monday(now.date_naive());
-    let day = |at: Option<DateTime<Local>>| at.map(|at| monday(at.date_naive()));
-    (0..weeks)
+/// The last `period.count()` spans up to the one holding `now`, the oldest first.
+pub fn bucketed(tasks: &[Task], now: DateTime<Local>, period: Period) -> Vec<Bucket> {
+    let last = period.start(now.date_naive());
+    let day = |at: Option<DateTime<Local>>| at.map(|at| period.start(at.date_naive()));
+    (0..period.count() as u32)
         .rev()
         .map(|back| {
-            let start = last - Duration::weeks(back as i64);
+            let start = period.back(last, back);
             let created = tasks.iter().filter(|t| day(t.entry) == Some(start)).count();
             let done: Vec<&Task> = tasks
                 .iter()
@@ -39,7 +109,7 @@ pub fn weekly(tasks: &[Task], now: DateTime<Local>, weeks: usize) -> Vec<Week> {
             let average = (!took.is_empty())
                 .then(|| took.iter().fold(Duration::zero(), |a, d| a + *d) / took.len() as i32);
             let completed = done.len();
-            Week {
+            Bucket {
                 start,
                 created,
                 completed,
