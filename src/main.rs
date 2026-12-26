@@ -45,12 +45,23 @@ struct TableColumn {
     cell: fn(&refresh::Task, DateTime<Local>) -> AnyElement,
 }
 
-const COLUMNS: [TableColumn; 8] = [
+const COLUMNS: [TableColumn; 9] = [
     TableColumn {
         key: "state",
         name: "상태",
         width: 80.,
         cell: |task, _| theme::state_circle(task).into_any_element(),
+    },
+    TableColumn {
+        key: "blocking",
+        name: "Blocking",
+        width: 75.,
+        cell: |task, _| {
+            h_flex()
+                .h_full()
+                .children(task.blocking.then(|| Icon::new(IconName::Check)))
+                .into_any_element()
+        },
     },
     TableColumn {
         key: "elapsed",
