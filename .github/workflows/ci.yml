@@ -24,6 +24,10 @@ jobs:
       - uses: actions/checkout@v7
       - run: rustup toolchain install # the version named in rust-toolchain.toml
       - uses: Swatinem/rust-cache@v2
+        with:
+          # A cache is not saved again on an exact hit, so change this key when
+          # the cargo command below starts building something else.
+          key: release-tests
       - if: runner.os == 'macOS'
         run: brew install task # the tests run the real `task`
       # One compile: this also builds the app uploaded below. A separate
