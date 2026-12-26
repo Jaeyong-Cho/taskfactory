@@ -1,4 +1,5 @@
-//! The panel that lists the projects and tags to narrow the table to, drawn like Zed's file tree.
+//! The panel that lists the machines to attach to and the projects and tags to narrow the table
+//! to, drawn like Zed's file tree.
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
@@ -50,7 +51,32 @@ pub fn panel(
     cx: &Context<Taskfactory>,
 ) -> impl IntoElement {
     let filter = &this.filter;
-    let mut rows = vec![
+    let mut rows = Vec::new();
+    if this.can_switch() {
+        let open = this.unfolded.contains("machines");
+        rows.push(heading("machines", "머신", open, cx));
+        for name in this.state.machines.iter().take_while(|_| open) {
+            let selected = this.attached() == Some(name);
+            let label = name.clone();
+            let name = name.clone();
+            rows.push(
+                row(
+                    format!("machine:{name}"),
+                    1,
+                    None,
+                    IconName::Monitor,
+                    &label,
+                    0,
+                    selected,
+                    cx,
+                )
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.attach(name.clone(), window, cx);
+                })),
+            );
+        }
+    }
+    rows.push(
         row(
             "all",
             0,
@@ -66,7 +92,7 @@ pub fn panel(
             this.filter.tag = None;
             this.filter_changed(cx);
         })),
-    ];
+    );
 
     if !this.projects.is_empty() {
         let open = this.unfolded.contains("projects");

@@ -42,6 +42,7 @@ impl Fixture {
         );
         let config = Config {
             file: root.join("config.toml"),
+            machine: None,
             local_task: Some(script.clone()),
             home: None,
             ssh: "ssh".into(),
@@ -1000,6 +1001,64 @@ fn an_empty_source_is_no_error_when_ssh_prints_a_warning() {
 
     assert_eq!(state.error, None);
     assert!(state.summaries.is_empty());
+}
+
+/// Adds the machine `second`, whose Tasks are those of `other`, after the SSH host of
+/// `fixture`.
+fn add_machine(fixture: &Fixture, other: &Fixture) {
+    let mut text = fs::read_to_string(&fixture.config.file).unwrap();
+    let program = other.program.display();
+    text += &format!("[[machine]]\nname = 'second'\nhost = 'other'\ntask = '{program}'\n");
+    fs::write(&fixture.config.file, text).unwrap();
+}
+
+#[test]
+fn reads_the_tasks_of_the_attached_machine_the_first_by_default() {
+    let (mut fixture, other) = (Fixture::new(), Fixture::new());
+    fixture.add(&["on the first"]);
+    other.add(&["on the second"]);
+    fixture.over_ssh("first");
+    add_machine(&fixture, &other);
+
+    assert_eq!(fixture.refresh().machines, ["first", "second"]);
+    assert_eq!(descriptions(&fixture.load()), ["on the first"]);
+
+    fixture.config.machine = Some("second".into());
+    assert_eq!(descriptions(&fixture.load()), ["on the second"]);
+    let found = find(&fixture.config, "on the").unwrap();
+    assert_eq!(found, HashSet::from([other.uuid("on the second")]));
+}
+
+#[test]
+fn keeps_the_machines_listed_when_the_attached_one_cannot_be_read() {
+    let (mut fixture, other) = (Fixture::new(), Fixture::new());
+    fixture.over_ssh("first");
+    add_machine(&fixture, &other);
+    fixture.stand_in_for_ssh("exit 255");
+
+    let state = fixture.refresh();
+
+    assert_eq!(state.error.unwrap().kind, ErrorKind::Connection);
+    assert_eq!(state.machines, ["first", "second"]);
+}
+
+#[test]
+fn says_that_the_attached_machine_is_gone_from_the_file() {
+    let (mut fixture, other) = (Fixture::new(), Fixture::new());
+    other.add(&["on the second"]);
+    fixture.over_ssh("first");
+    add_machine(&fixture, &other);
+    fixture.config.machine = Some("second".into());
+    let state = fixture.refresh();
+    fixture.over_ssh("first");
+
+    let state = refresh(state, &fixture.config);
+
+    assert_eq!(state.machines, ["first"]);
+    assert_eq!(state.summaries.len(), 1);
+    let error = state.error.unwrap();
+    assert_eq!(error.kind, ErrorKind::BadConfig);
+    assert!(error.to_string().contains("second"), "{error}");
 }
 
 #[test]

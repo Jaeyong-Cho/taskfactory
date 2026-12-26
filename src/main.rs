@@ -164,7 +164,8 @@ impl TableDelegate for TaskRows {
 struct Taskfactory {
     config: Config,
     state: State,
-    loading: bool,
+    /// Of the refresh under way. Dropping it cancels the refresh.
+    refresh_load: Option<Task<()>>,
     filter: Filter,
     /// The way back from the dependencies opened.
     trail: Trail,
@@ -175,7 +176,7 @@ struct Taskfactory {
     /// The projects and tags of the `State` to pick from, with their Task counts.
     projects: Vec<(String, usize)>,
     tags: Vec<(String, usize)>,
-    /// The unfolded folders of the side panel, by key. All start folded.
+    /// The unfolded folders of the side panel, by key. All but the machines start folded.
     unfolded: HashSet<String>,
     /// Of the side panel, until the user drags its edge.
     side_width: Pixels,
@@ -233,7 +234,7 @@ impl Taskfactory {
         let mut this = Self {
             config: config(),
             state: State::default(),
-            loading: false,
+            refresh_load: None,
             filter: Filter {
                 hide_completed: true,
                 ..Filter::default()
@@ -243,7 +244,7 @@ impl Taskfactory {
             period: Period::Day,
             projects: Vec::new(),
             tags: Vec::new(),
-            unfolded: HashSet::new(),
+            unfolded: HashSet::from(["machines".to_owned()]),
             side_width: px(sidebar::DEFAULT_WIDTH),
             detail_width: px(detail::DEFAULT_WIDTH),
             table,
@@ -282,10 +283,9 @@ impl Taskfactory {
     /// Refreshes in the background, so that a slow Source does not freeze the window.
     /// Does nothing while a refresh is already under way.
     fn load(&mut self, cx: &mut Context<Self>) {
-        if self.loading {
+        if self.refresh_load.is_some() {
             return;
         }
-        self.loading = true;
         cx.notify();
         let (previous, config) = (self.state.clone(), self.config.clone());
         let search = self.filter.search.clone();
@@ -293,11 +293,12 @@ impl Taskfactory {
             let found = (!search.is_empty()).then(|| refresh::find(&config, &search));
             (refresh::refresh(previous, &config), search, found)
         });
-        cx.spawn(async move |this, cx| {
+        self.refresh_load = Some(cx.spawn(async move |this, cx| {
             let (state, search, found) = work.await;
-            this.update(cx, |this, cx| {
+            // Fails only once the window is gone.
+            let _ = this.update(cx, |this, cx| {
                 this.state = state;
-                this.loading = false;
+                this.refresh_load = None;
                 attachment::retry_failed(cx);
                 // The search may have changed while this one ran.
                 if this.filter.search == search {
@@ -311,9 +312,50 @@ impl Taskfactory {
                     }
                 }
                 this.show_rows(cx);
-            })
-        })
-        .detach();
+            });
+        }));
+    }
+
+    /// The name of the machine whose Tasks are shown.
+    fn attached(&self) -> Option<&String> {
+        self.config.machine.as_ref().or(self.state.machines.first())
+    }
+
+    /// Whether there is a machine other than the attached one.
+    fn can_switch(&self) -> bool {
+        let attached = self.attached();
+        self.state
+            .machines
+            .iter()
+            .any(|name| Some(name) != attached)
+    }
+
+    /// Shows the Tasks of another machine. Nothing of the one before stays, and its loads are
+    /// dropped, so that no late answer of its arrives.
+    fn attach(&mut self, name: String, window: &mut Window, cx: &mut Context<Self>) {
+        if self.attached() == Some(&name) {
+            return;
+        }
+        self.config.machine = Some(name);
+        self.refresh_load = None;
+        self.search_load = None;
+        self.file_load = None;
+        self.state = State {
+            machines: mem::take(&mut self.state.machines),
+            ..State::default()
+        };
+        self.filter = Filter {
+            hide_completed: self.filter.hide_completed,
+            ..Filter::default()
+        };
+        self.search
+            .update(cx, |search, cx| search.set_value("", window, cx));
+        self.trail = Trail::default();
+        // The same UUID can be on both machines.
+        self.table.update(cx, |table, cx| table.clear_selection(cx));
+        // With no rows left, this also drops the page's load and error.
+        self.filter_changed(cx);
+        self.load(cx);
     }
 
     /// Searches for what the search box now holds, once the typing pauses.
@@ -591,6 +633,7 @@ fn config() -> Config {
             .unwrap_or_default()
             .join("taskfactory")
             .join("config.toml"),
+        machine: None,
         // Windows has no native `task`.
         local_task: (!cfg!(windows)).then(|| "task".into()),
         home: dirs::home_dir(),
@@ -650,7 +693,7 @@ impl Render for Taskfactory {
         let hiding = self.filter.hide_completed;
         let searching = !self.search.read(cx).value().is_empty()
             || self.search.focus_handle(cx).is_focused(window);
-        let loading = self.loading
+        let loading = self.refresh_load.is_some()
             || self.page_load.is_some()
             || self.search_load.is_some()
             || self.file_load.is_some();
@@ -796,7 +839,8 @@ impl Render for Taskfactory {
             )
         });
         // Stays when the `Filter` leaves no rows, being the way back.
-        let side = self.state.refreshed_at.map(|_| {
+        // Also before anything is read, to get away from a machine that cannot be.
+        let side = (self.state.refreshed_at.is_some() || self.can_switch()).then(|| {
             let hidden = if self.filter.hide_completed {
                 completed
             } else {
@@ -834,7 +878,7 @@ impl Render for Taskfactory {
 
 fn main() {
     gpui_kit::application()
-        .with_assets(gpui_kit::assets::Assets)
+        .with_assets(gpui_kit::assets::AllAssets)
         .run(|cx| {
             gpui_kit::init(cx);
             theme::init(cx);

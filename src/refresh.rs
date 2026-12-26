@@ -55,13 +55,20 @@ const SUMMARY_REPORT: [&str; 11] = [
 const EXAMPLE: &str = r#"
 예:
 host = "my-server"       # `~/.ssh/config`의 호스트 별칭 또는 user@주소
-task = "/usr/bin/task"   # 원격의 `task` 경로. 생략하면 `task`"#;
+task = "/usr/bin/task"   # 원격의 `task` 경로. 생략하면 `task`
+
+[[machine]]              # 머신을 더 두려면 하나씩 추가
+name = "빌드 서버"       # 생략하면 host
+host = "user@build"
+task = "~/bin/task"      # 생략하면 `task`"#;
 
 /// Where to learn which Source to read. The file is read anew at every refresh.
 #[derive(Clone, PartialEq, Eq, Hash)]
 pub struct Config {
     /// The TOML file that chooses the Source.
     pub file: PathBuf,
+    /// The name of the machine attached to. `None` for the first one the file lists.
+    pub machine: Option<String>,
     /// The `task` to run on this computer when the file names no host. `None` where there is
     /// none to run.
     pub local_task: Option<PathBuf>,
@@ -89,6 +96,16 @@ impl Config {
 #[serde(deny_unknown_fields)]
 struct SourceSettings {
     host: Option<String>,
+    task: Option<String>,
+    #[serde(default)]
+    machine: Vec<MachineSettings>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct MachineSettings {
+    name: Option<String>,
+    host: String,
     task: Option<String>,
 }
 
@@ -130,41 +147,84 @@ impl Ssh {
     }
 }
 
-impl Source {
-    fn of(config: &Config) -> Result<Self, Error> {
-        let path = config.file.display().to_string();
-        let bad = |said: &dyn fmt::Display| Error::new(ErrorKind::BadConfig, &path, said);
-        let settings: Option<SourceSettings> = match fs::read_to_string(&config.file) {
-            // Its message names the line and shows it.
-            Ok(text) => Some(toml::from_str(&text).map_err(|error| bad(&error))?),
-            Err(error) if error.kind() == io::ErrorKind::NotFound => None,
-            Err(error) => return Err(bad(&error)),
-        };
-        let SourceSettings { host, task } = settings.unwrap_or_default();
-        for (key, value) in [("host", &host), ("task", &task)] {
-            if value.as_ref().is_some_and(|value| value.trim().is_empty()) {
-                return Err(bad(&format!("`{key}`의 값이 비어 있습니다.")));
-            }
+/// The machines the file lists, in its order and by name, this computer or the top-level
+/// `host` first. Empty when there is nothing to read.
+fn machines(config: &Config) -> Result<Vec<(String, Source)>, Error> {
+    let path = config.file.display().to_string();
+    let bad = |said: &dyn fmt::Display| Error::new(ErrorKind::BadConfig, &path, said);
+    let settings: Option<SourceSettings> = match fs::read_to_string(&config.file) {
+        // Its message names the line and shows it.
+        Ok(text) => Some(toml::from_str(&text).map_err(|error| bad(&error))?),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => None,
+        Err(error) => return Err(bad(&error)),
+    };
+    let SourceSettings {
+        host,
+        task,
+        machine,
+    } = settings.unwrap_or_default();
+    let filled = |key: &str, value: Option<&str>| match value {
+        Some(value) if value.trim().is_empty() => {
+            Err(bad(&format!("`{key}`의 값이 비어 있습니다.")))
         }
-        let (task, ssh) = match (host, &config.local_task) {
-            (Some(host), _) => {
-                let program = config.ssh.clone();
-                let task = task.unwrap_or_else(|| "task".into());
-                (task.into(), Some(Ssh { program, host }))
-            }
-            (None, Some(local)) => {
-                let task = task.map_or_else(|| local.clone(), |task| config.expand(&task));
-                (task, None)
-            }
-            (None, None) => {
-                return Err(Error::new(ErrorKind::NotConfigured, &path, &EXAMPLE));
-            }
-        };
-        Ok(Self {
-            task,
-            ssh,
-            timeout: config.timeout,
-        })
+        _ => Ok(()),
+    };
+    filled("host", host.as_deref())?;
+    filled("task", task.as_deref())?;
+    let remote = |host: String, task: Option<String>| Source {
+        task: task.unwrap_or_else(|| "task".into()).into(),
+        ssh: Some(Ssh {
+            program: config.ssh.clone(),
+            host,
+        }),
+        timeout: config.timeout,
+    };
+    let first = match (host, &config.local_task) {
+        (Some(host), _) => Some((host.clone(), remote(host, task))),
+        (None, Some(local)) => {
+            let source = Source {
+                task: task.map_or_else(|| local.clone(), |task| config.expand(&task)),
+                ssh: None,
+                timeout: config.timeout,
+            };
+            Some(("이 컴퓨터".to_owned(), source))
+        }
+        (None, None) => None,
+    };
+    let mut machines: Vec<(String, Source)> = first.into_iter().collect();
+    for MachineSettings { name, host, task } in machine {
+        filled("name", name.as_deref())?;
+        filled("host", Some(&host))?;
+        filled("task", task.as_deref())?;
+        machines.push((name.unwrap_or_else(|| host.clone()), remote(host, task)));
+    }
+    let mut names = HashSet::new();
+    if let Some((name, _)) = machines.iter().find(|(name, _)| !names.insert(name)) {
+        return Err(bad(&format!("머신 이름 `{name}`이 겹칩니다.")));
+    }
+    Ok(machines)
+}
+
+impl Source {
+    /// That of the machine `config` is attached to.
+    fn of(config: &Config) -> Result<Self, Error> {
+        Self::attached(machines(config)?, config)
+    }
+
+    fn attached(machines: Vec<(String, Self)>, config: &Config) -> Result<Self, Error> {
+        let path = config.file.display().to_string();
+        if machines.is_empty() {
+            return Err(Error::new(ErrorKind::NotConfigured, &path, &EXAMPLE));
+        }
+        let wanted = config.machine.as_ref();
+        machines
+            .into_iter()
+            .find(|(name, _)| wanted.is_none_or(|wanted| wanted == name))
+            .map(|(_, source)| source)
+            .ok_or_else(|| {
+                let said = format!("머신 `{}`이 없습니다.", wanted.map_or("", String::as_str));
+                Error::new(ErrorKind::BadConfig, &path, &said)
+            })
     }
 
     fn command(&self, args: &[&str]) -> Command {
@@ -226,6 +286,8 @@ pub struct State {
     pub error: Option<Error>,
     /// When `summaries` was read. `None` until a refresh succeeds.
     pub refreshed_at: Option<DateTime<Local>>,
+    /// The names of the machines the file listed when it could last be read.
+    pub machines: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -447,10 +509,18 @@ fn local_time<'de, D: Deserializer<'de>>(
     Ok(Some(utc.and_utc().with_timezone(&Local)))
 }
 
-/// Reads the summaries of all listed Tasks. On failure, what was read before stays.
-pub fn refresh(previous: State, config: &Config) -> State {
-    match Source::of(config).and_then(|source| read(&source)) {
-        Ok(state) => state,
+/// Reads the summaries of all listed Tasks. On failure, what was read before stays, except
+/// the names of the machines, so that another one can be attached to.
+pub fn refresh(mut previous: State, config: &Config) -> State {
+    let source = machines(config).and_then(|machines| {
+        previous.machines = machines.iter().map(|(name, _)| name.clone()).collect();
+        Source::attached(machines, config)
+    });
+    match source.and_then(|source| read(&source)) {
+        Ok(state) => State {
+            machines: previous.machines,
+            ..state
+        },
         Err(error) => State {
             error: Some(error),
             ..previous
@@ -481,6 +551,7 @@ fn read(source: &Source) -> Result<State, Error> {
         context: context.map(|context| context.name),
         error: None,
         refreshed_at: Some(Local::now()),
+        machines: Vec::new(),
     })
 }
 
