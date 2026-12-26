@@ -1,0 +1,9 @@
+[package]
+name = "taskfactory"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+# Pinned (ADR 0002). Cargo.lock holds the transitive GPUI crates; CI builds with --locked.
+gpui-kit = "=1.1.0"
