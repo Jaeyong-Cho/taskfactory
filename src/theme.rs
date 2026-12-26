@@ -3,7 +3,7 @@
 use std::rc::Rc;
 
 use chrono::{DateTime, Local, TimeDelta};
-use gpui_kit::component::{ActiveTheme as _, Theme, ThemeConfig, ThemeMode};
+use gpui_kit::component::{ActiveTheme as _, Theme, ThemeConfig, ThemeMode, h_flex};
 use gpui_kit::*;
 use taskfactory::refresh::Task;
 
@@ -92,6 +92,20 @@ pub fn style_row(row: Stateful<Div>, task: &Task, cx: &App) -> Stateful<Div> {
     } else {
         row
     }
+}
+
+/// Whether the Task is active, blocked, both or neither, as a colored dot.
+pub fn state_dot(task: &Task) -> impl IntoElement {
+    // Brighter than Token's text colors, which are too dark to tell apart in a dot.
+    let color = match (task.active(), task.blocked) {
+        (false, true) => rgb(0xe5484d),
+        (true, true) => rgb(0xeab308),
+        (true, false) => rgb(0x30a46c),
+        (false, false) => rgb(0xa8a29a),
+    };
+    h_flex()
+        .h_full()
+        .child(div().size_2p5().rounded_full().bg(color))
 }
 
 #[cfg(test)]
