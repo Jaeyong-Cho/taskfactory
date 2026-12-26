@@ -41,7 +41,7 @@ const COLUMNS: [TableColumn; 8] = [
     TableColumn {
         key: "state",
         name: "상태",
-        width: 50.,
+        width: 80.,
         cell: |task, _| theme::state_dot(task).into_any_element(),
     },
     TableColumn {

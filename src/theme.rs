@@ -3,7 +3,10 @@
 use std::rc::Rc;
 
 use chrono::{DateTime, Local, TimeDelta};
-use gpui_kit::component::{ActiveTheme as _, Theme, ThemeConfig, ThemeMode, h_flex};
+use gpui_kit::component::{
+    ActiveTheme as _, Sizable as _, Theme, ThemeConfig, ThemeMode, h_flex, progress::ProgressCircle,
+    spinner::Spinner,
+};
 use gpui_kit::*;
 use taskfactory::refresh::Task;
 
@@ -99,6 +102,7 @@ pub fn style_row(row: Stateful<Div>, task: &Task, cx: &App) -> Stateful<Div> {
 }
 
 /// Whether the Task is completed, active, blocked, both of these or none, as a colored dot.
+/// A ring beside it shows how many dependencies are finished, and a spinner while it is active.
 pub fn state_dot(task: &Task) -> impl IntoElement {
     // Brighter than Token's text colors, which are too dark to tell apart in a dot.
     let color = match (task.active(), task.blocked) {
@@ -110,7 +114,18 @@ pub fn state_dot(task: &Task) -> impl IntoElement {
     };
     h_flex()
         .h_full()
+        .gap_1()
         .child(div().size_2p5().rounded_full().bg(color))
+        .children(task.progress().map(|(done, total)| {
+            ProgressCircle::new(SharedString::from(format!("progress-{}", task.uuid)))
+                .color(Hsla::from(color))
+                .value(done as f32 / total as f32 * 100.)
+                .size_4()
+        }))
+        .children(
+            task.active()
+                .then(|| Spinner::new().small().color(Hsla::from(color))),
+        )
 }
 
 #[cfg(test)]
