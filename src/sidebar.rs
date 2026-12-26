@@ -64,7 +64,7 @@ pub fn panel(
                     format!("machine:{name}"),
                     1,
                     None,
-                    IconName::Server,
+                    IconName::Monitor,
                     &label,
                     0,
                     selected,
