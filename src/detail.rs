@@ -2,46 +2,42 @@
 
 use chrono::{DateTime, Local};
 use gpui_kit::component::{
-    ActiveTheme as _, clipboard::Clipboard, h_flex, scroll::ScrollableElement as _, v_flex,
+    ActiveTheme as _, Sizable as _, StyledExt as _,
+    clipboard::Clipboard,
+    description_list::{DescriptionItem, DescriptionList},
+    h_flex,
+    scroll::ScrollableElement as _,
+    tag::Tag,
+    text::{MarkdownExtensions, TextView},
+    v_flex,
 };
 use gpui_kit::*;
-use taskfactory::refresh::Task;
+use taskfactory::refresh::{Annotation, Dependency, Task};
 
 pub fn panel(task: Option<&Task>, cx: &App) -> impl IntoElement {
-    let content = v_flex().size_full().gap_3().px_3();
+    let content = v_flex().size_full().gap_4().px_3().text_sm();
     // Each Task scrolls from its own top.
     let id = SharedString::from(task.map_or("detail", |task| &task.uuid).to_owned());
     let content = match task {
         None => content.child("행을 선택하세요."),
         Some(task) => content
-            .child(div().text_lg().child(task.description.clone()))
             .child(
-                h_flex().gap_1().child(format!("UUID {}", task.uuid)).child(
-                    Clipboard::new(SharedString::from(format!("copy-{}", task.uuid)))
-                        .value(task.uuid.clone())
-                        .tooltip("UUID 복사"),
-                ),
-            )
-            .child(attributes(task))
-            .child(dates(task))
-            .children((!task.dependencies.is_empty()).then(|| {
-                v_flex()
-                    .gap_1()
-                    .child("의존하는 Task")
-                    .children(task.dependencies.iter().map(|dependency| {
-                        div().child(format!(
-                            "[{}] {}",
-                            dependency.status.as_str(),
-                            dependency.description
-                        ))
-                    }))
-            }))
-            .children(task.annotations.iter().map(|annotation| {
                 div()
-                    .pt_2()
-                    .border_t_1()
-                    .border_color(cx.theme().border)
-                    .child(annotation.description.clone())
+                    .text_lg()
+                    .font_semibold()
+                    .child(task.description.clone()),
+            )
+            .child(attributes(task, cx))
+            .children((!task.dependencies.is_empty()).then(|| {
+                section("의존하는 Task", cx).children(task.dependencies.iter().map(dependency))
+            }))
+            .children((!task.annotations.is_empty()).then(|| {
+                section("Annotation", cx).children(
+                    task.annotations
+                        .iter()
+                        .enumerate()
+                        .map(|(index, item)| annotation(&task.uuid, index, item, cx)),
+                )
             })),
     };
     div()
@@ -53,41 +49,107 @@ pub fn panel(task: Option<&Task>, cx: &App) -> impl IntoElement {
         .child(content.overflow_y_scrollbar().id(id))
 }
 
-/// What the Task's row shows besides its description and due date, one per line.
-fn attributes(task: &Task) -> impl IntoElement {
+/// A part of the panel under its own heading.
+fn section(name: &'static str, cx: &App) -> Div {
+    v_flex()
+        .gap_2()
+        .pt_3()
+        .border_t_1()
+        .border_color(cx.theme().border)
+        .child(div().font_semibold().child(name))
+}
+
+/// The attributes the Task has, as a column of names and a column of values.
+fn attributes(task: &Task, cx: &App) -> impl IntoElement {
+    let text = |value: &str| (!value.is_empty()).then(|| value.to_owned().into_any_element());
+    let date = |at: Option<DateTime<Local>>| at.map(|at| date_time(at).into_any_element());
+    let tags = (!task.tags.is_empty()).then(|| {
+        h_flex()
+            .flex_wrap()
+            .gap_1()
+            .children(
+                task.tags
+                    .iter()
+                    .map(|tag| Tag::secondary().small().child(tag.clone())),
+            )
+            .into_any_element()
+    });
+    let uuid = h_flex()
+        .gap_1()
+        .child(div().min_w_0().child(task.uuid.clone()))
+        .child(
+            Clipboard::new(SharedString::from(format!("copy-{}", task.uuid)))
+                .value(task.uuid.clone())
+                .tooltip("UUID 복사"),
+        )
+        .into_any_element();
     let attributes = [
-        ("상태", task.state_label().to_owned()),
-        ("프로젝트", task.project.clone()),
-        ("태그", task.tags.join(", ")),
-        ("우선순위", task.priority.clone()),
-        ("Urgency", format!("{:.1}", task.urgency)),
+        ("상태", text(task.state_label())),
+        ("프로젝트", text(&task.project)),
+        ("태그", tags),
+        ("우선순위", text(&task.priority)),
+        ("Urgency", text(&format!("{:.1}", task.urgency))),
+        ("마감", date(task.due)),
+        ("예정", date(task.scheduled)),
+        ("대기", date(task.wait)),
+        ("만료", date(task.until)),
+        ("시작", date(task.start)),
+        ("생성", date(task.entry)),
+        ("수정", date(task.modified)),
+        ("UUID", Some(uuid)),
     ];
-    v_flex().children(
-        attributes
-            .into_iter()
-            .filter(|(_, value)| !value.is_empty())
-            .map(|(name, value)| div().child(format!("{name} {value}"))),
-    )
+    DescriptionList::horizontal()
+        .bordered(false)
+        .columns(1)
+        .label_width(px(72.))
+        .children(attributes.into_iter().filter_map(|(name, value)| {
+            let name = div().text_color(cx.theme().muted_foreground).child(name);
+            Some(DescriptionItem::new(name.into_any_element()).value(value?))
+        }))
+}
+
+fn dependency(dependency: &Dependency) -> impl IntoElement {
+    h_flex()
+        .items_start()
+        .gap_2()
+        .child(
+            Tag::secondary()
+                .outline()
+                .small()
+                .flex_shrink_0()
+                .child(dependency.status.as_str()),
+        )
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .child(dependency.description.clone()),
+        )
+}
+
+/// An annotation, read as Markdown, under the time it was added.
+fn annotation(uuid: &str, index: usize, annotation: &Annotation, cx: &App) -> impl IntoElement {
+    // Markdown joins the lines of a paragraph unless they end in two spaces.
+    let text = annotation.description.replace('\n', "  \n");
+    v_flex()
+        .gap_1()
+        .p_2()
+        .border_1()
+        .border_color(cx.theme().border)
+        .rounded(cx.theme().radius)
+        .children(annotation.entry.map(|at| {
+            div()
+                .text_color(cx.theme().muted_foreground)
+                .child(date_time(at))
+        }))
+        .child(
+            TextView::markdown(SharedString::from(format!("{uuid}-{index}")), text)
+                // Keeps text such as `<uuid>` visible.
+                .markdown_extensions(MarkdownExtensions::default().raw_html(false)),
+        )
 }
 
 /// A date and time as the screen shows it.
 pub fn date_time(at: DateTime<Local>) -> String {
     at.format("%Y-%m-%d %H:%M").to_string()
-}
-
-/// The dates the Task has, one per line.
-fn dates(task: &Task) -> impl IntoElement {
-    let dates: [(&str, Option<DateTime<Local>>); 7] = [
-        ("생성", task.entry),
-        ("수정", task.modified),
-        ("시작", task.start),
-        ("대기", task.wait),
-        ("예정", task.scheduled),
-        ("마감", task.due),
-        ("만료", task.until),
-    ];
-    v_flex().children(dates.into_iter().filter_map(|(name, date)| {
-        let date = date_time(date?);
-        Some(div().child(format!("{name} {date}")))
-    }))
 }
