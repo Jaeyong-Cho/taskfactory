@@ -10,7 +10,7 @@ use gpui_kit::component::{
     v_flex,
 };
 use gpui_kit::{prelude::FluentBuilder as _, *};
-use taskfactory::stats::{Bucket, Period, format_duration};
+use taskfactory::stats::{Bucket, Period};
 
 use crate::theme;
 
@@ -149,8 +149,12 @@ fn stacked(title: &str, period: Period, weeks: &[Bucket], cx: &App) -> impl Into
     });
     v_flex()
         .gap_1()
-        .child(div().font_semibold().child(title.to_owned()))
-        .child(legend)
+        .child(
+            h_flex()
+                .gap_4()
+                .child(div().font_semibold().child(title.to_owned()))
+                .child(legend),
+        )
         .child(
             div()
                 .relative()
@@ -172,12 +176,6 @@ pub fn panel(
     picker: impl IntoElement,
     cx: &App,
 ) -> impl IntoElement {
-    let created: usize = weeks.iter().map(|w| w.created).sum();
-    let completed: usize = weeks.iter().map(|w| w.completed).sum();
-    let averages: Vec<Duration> = weeks.iter().filter_map(|w| w.average).collect();
-    let overall = (!averages.is_empty())
-        .then(|| averages.iter().fold(Duration::zero(), |a, d| a + *d) / averages.len() as i32);
-    let name = period.name();
     v_flex()
         .id("graphs")
         .size_full()
@@ -185,20 +183,9 @@ pub fn panel(
         .p_3()
         .gap_4()
         .child(picker)
-        .child(h_flex().gap_4().text_sm().child(format!(
-            "최근 {}{} · 생성 {created} · 완료 {completed} · {name} 평균 완료 시간의 평균 {}",
-            period.count(),
-            period.unit(),
-            overall.map_or("없음".into(), format_duration)
-        )))
-        .child(stacked(
-            &format!("{name} Burndown: 생성 / 진행 중 / 완료한 Task"),
-            period,
-            weeks,
-            cx,
-        ))
+        .child(stacked("Burndown", period, weeks, cx))
         .child(chart(
-            &format!("{name} 평균 완료 시간 (시간)"),
+            "평균 완료 시간 (시간)",
             period,
             weeks,
             |w| hours(w.average),

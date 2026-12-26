@@ -33,9 +33,9 @@ actions!(taskfactory, [Quit, Refresh, Back]);
 /// side and detail panels.
 const WINDOW_SIZE: Size<Pixels> = size(px(1400.), px(720.));
 
-/// Of the statistics above the table: the period picker, the summary and the whole Burndown chart.
+/// Of the statistics above the table: the period picker and the whole Burndown chart.
 /// The rest is scrolled to.
-const STATS_HEIGHT: Pixels = px(350.);
+const STATS_HEIGHT: Pixels = px(290.);
 
 struct TableColumn {
     key: &'static str,

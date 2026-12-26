@@ -1,5 +1,5 @@
-//! Counts the Tasks created and completed per hour, day, week, month or year, and how long the
-//! completed ones took. Independent of GPUI.
+//! Counts how the Tasks stand per hour, day, week, month or year, and how long the completed ones
+//! took. Independent of GPUI.
 
 use chrono::{
     DateTime, Datelike as _, Duration, Local, Months, NaiveDateTime, NaiveTime, Timelike as _,
@@ -77,17 +77,6 @@ impl Period {
         }
     }
 
-    /// The unit that follows a count of spans.
-    pub fn unit(self) -> &'static str {
-        match self {
-            Period::Hour => "시간",
-            Period::Day => "일",
-            Period::Week => "주",
-            Period::Month => "개월",
-            Period::Year => "년",
-        }
-    }
-
     /// The chart label of the span starting at `start`.
     pub fn label(self, start: NaiveDateTime) -> String {
         match self {
@@ -105,11 +94,7 @@ impl Period {
 pub struct Bucket {
     /// When it begins, in local time.
     pub start: NaiveDateTime,
-    /// Tasks whose `entry` falls in the span.
-    pub created: usize,
-    /// Tasks whose `end` falls in the span.
-    pub completed: usize,
-    /// Of those completed in the span, from creation to completion. `None` if there are none.
+    /// Of the Tasks completed in the span, from creation to completion. `None` if there are none.
     pub average: Option<Duration>,
     /// Of the Tasks created by the end of the span, those completed by then.
     pub total_completed: usize,
@@ -117,21 +102,6 @@ pub struct Bucket {
     pub in_progress: usize,
     /// The rest of those created by then.
     pub waiting: usize,
-}
-
-/// Whole days, hours and minutes, zero units left out: `1일 2시간 3분`, `0분` when under a minute.
-pub fn format_duration(d: Duration) -> String {
-    let (days, hours, minutes) = (d.num_days(), d.num_hours() % 24, d.num_minutes() % 60);
-    let parts: Vec<String> = [(days, "일"), (hours, "시간"), (minutes, "분")]
-        .iter()
-        .filter(|(n, _)| *n > 0)
-        .map(|(n, unit)| format!("{n}{unit}"))
-        .collect();
-    if parts.is_empty() {
-        "0분".into()
-    } else {
-        parts.join(" ")
-    }
 }
 
 /// The last `period.count()` spans up to the one holding `now`, the oldest first.
@@ -142,10 +112,6 @@ pub fn bucketed(tasks: &[Task], now: DateTime<Local>, period: Period) -> Vec<Buc
         .rev()
         .map(|back| {
             let start = period.back(last, back);
-            let created = tasks
-                .iter()
-                .filter(|t| span(t.entry) == Some(start))
-                .count();
             let done: Vec<&Task> = tasks
                 .iter()
                 .filter(|t| t.completed() && span(t.end) == Some(start))
@@ -153,7 +119,6 @@ pub fn bucketed(tasks: &[Task], now: DateTime<Local>, period: Period) -> Vec<Buc
             let took: Vec<Duration> = done.iter().filter_map(|t| t.elapsed(now)).collect();
             let average = (!took.is_empty())
                 .then(|| took.iter().fold(Duration::zero(), |a, d| a + *d) / took.len() as i32);
-            let completed = done.len();
             // The span ends where the next begins, or now.
             let until = match back {
                 0 => Period::Day.start(now.naive_local()) + Duration::days(1),
@@ -170,8 +135,6 @@ pub fn bucketed(tasks: &[Task], now: DateTime<Local>, period: Period) -> Vec<Buc
                 .count();
             Bucket {
                 start,
-                created,
-                completed,
                 average,
                 total_completed,
                 in_progress,
