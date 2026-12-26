@@ -1,7 +1,7 @@
 use chrono::{Local, NaiveDate, TimeZone as _};
 use serde_json::json;
 use taskfactory::refresh::Task;
-use taskfactory::stats::weekly;
+use taskfactory::stats::{Period, bucketed};
 
 /// Times are UTC strings as Taskwarrior exports them; the test zone makes no difference at noon.
 fn task(status: &str, entry: &str, end: Option<&str>) -> Task {
@@ -26,8 +26,9 @@ fn counts_created_and_completed_per_week_and_averages_the_time_taken() {
         task("completed", "20261219T120000Z", Some("20261223T120000Z")),
         task("pending", "20261222T120000Z", None),
     ];
-    let weeks = weekly(&tasks, now, 2);
-    assert_eq!(weeks.len(), 2);
+    let weeks = bucketed(&tasks, now, Period::Week);
+    assert_eq!(weeks.len(), 12);
+    let weeks = &weeks[10..];
     assert_eq!(
         weeks[0].start,
         NaiveDate::from_ymd_opt(2026, 12, 14).unwrap()
@@ -40,4 +41,42 @@ fn counts_created_and_completed_per_week_and_averages_the_time_taken() {
     );
     assert_eq!((weeks[1].created, weeks[1].completed), (2, 2));
     assert_eq!(weeks[1].average, Some(chrono::Duration::days(3)));
+}
+
+#[test]
+fn starts_each_span_at_its_first_day() {
+    let now = Local.with_ymd_and_hms(2026, 3, 31, 12, 0, 0).unwrap();
+    let starts =
+        |period| -> Vec<NaiveDate> { bucketed(&[], now, period).iter().map(|b| b.start).collect() };
+    let date = |y, m, d| NaiveDate::from_ymd_opt(y, m, d).unwrap();
+    let days = starts(Period::Day);
+    assert_eq!(
+        (days.len(), days[0], days[13]),
+        (14, date(2026, 3, 18), date(2026, 3, 31))
+    );
+    let months = starts(Period::Month);
+    assert_eq!(
+        (months[0], months[11]),
+        (date(2025, 4, 1), date(2026, 3, 1))
+    );
+    let years = starts(Period::Year);
+    assert_eq!((years[0], years[4]), (date(2022, 1, 1), date(2026, 1, 1)));
+}
+
+#[test]
+fn counts_a_month_and_a_year_across_their_boundaries() {
+    let now = Local.with_ymd_and_hms(2026, 12, 23, 12, 0, 0).unwrap();
+    let tasks = [
+        task("completed", "20251215T120000Z", Some("20251216T120000Z")),
+        task("pending", "20261201T120000Z", None),
+    ];
+    let months = bucketed(&tasks, now, Period::Month);
+    assert_eq!(
+        months[0].start,
+        NaiveDate::from_ymd_opt(2026, 1, 1).unwrap()
+    );
+    assert_eq!((months[11].created, months[11].completed), (1, 0));
+    let years = bucketed(&tasks, now, Period::Year);
+    assert_eq!((years[3].created, years[3].completed), (1, 1));
+    assert_eq!((years[4].created, years[4].completed), (1, 0));
 }
