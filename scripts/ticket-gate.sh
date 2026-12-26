@@ -50,8 +50,13 @@ stop) # Stop hook: ask once to close a ticket whose work is committed
      "\nIf work remains, or another session owns it, leave it started and say so.")}'
   ;;
 
-commit-msg) # git hook: the commit names a started ticket
+commit-msg) # git hook: a work branch, and a commit naming a started ticket
   git rev-parse -q --verify MERGE_HEAD >/dev/null && exit 0
+  branch=$(git rev-parse --abbrev-ref HEAD) # HEAD while rebasing
+  if [[ ! $branch =~ ^(HEAD$|(feat|fix|refactor|perf|test|docs|chore|ci)/) ]]; then
+    printf 'Commit on a work branch, not %s: git switch -c feat/<name> develop\n(or fix/, refactor/, perf/, test/, docs/, chore/, ci/), then merge it into develop.\n' "$branch" >&2
+    exit 1
+  fi
   id=$(git interpret-trailers --parse "$2" | sed -n 's/^Ticket: *//p' | head -1)
   if [[ ! $id =~ ^[0-9a-f]{8}(-[0-9a-f-]{27})?$ ]]; then
     printf 'The commit message needs a trailer naming its ticket, such as "Ticket: 1d02b8e3".\n%s\n' "$START" >&2
