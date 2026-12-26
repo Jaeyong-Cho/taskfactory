@@ -876,7 +876,18 @@ impl Render for Taskfactory {
     }
 }
 
+/// An app opened from Finder does not get the shell's `PATH`, so add where Homebrew puts `task`.
+#[cfg(target_os = "macos")]
+fn add_homebrew_to_path() {
+    let mut path = std::env::var_os("PATH").unwrap_or_default();
+    path.push(":/opt/homebrew/bin:/usr/local/bin");
+    // SAFETY: `main` calls this first, before there is another thread.
+    unsafe { std::env::set_var("PATH", path) };
+}
+
 fn main() {
+    #[cfg(target_os = "macos")]
+    add_homebrew_to_path();
     gpui_kit::application()
         .with_assets(gpui_kit::assets::AllAssets)
         .run(|cx| {

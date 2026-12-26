@@ -6535,6 +6535,7 @@ version = "0.2.0"
 dependencies = [
  "chrono",
  "dirs 6.0.0",
+ "embed-resource",
  "glob",
  "gpui-kit",
  "percent-encoding",
