@@ -1,0 +1,233 @@
+//! Runs the real `task` on a temporary database; Windows has no native `task`.
+#![cfg(unix)]
+
+use std::fs;
+use std::os::unix::fs::PermissionsExt as _;
+use std::path::Path;
+use std::process::Command;
+
+use serde_json::Value;
+use taskfactory::refresh::{Source, State, Task, refresh};
+use tempfile::TempDir;
+
+/// A Source backed by a temporary database. Its `task` is a script that pins `TASKRC` and
+/// `TASKDATA`, so nothing here can reach the user's own Tasks.
+struct Fixture {
+    dir: TempDir,
+    source: Source,
+}
+
+impl Fixture {
+    fn new() -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let data = root.join("data");
+        fs::create_dir_all(root.join("hooks")).unwrap();
+        fs::create_dir(&data).unwrap();
+        write_taskrc(root, "");
+        let script = root.join("task");
+        fs::write(
+            &script,
+            format!(
+                "#!/bin/sh\nTASKRC='{0}/taskrc' TASKDATA='{0}/data' exec task \"$@\"\n",
+                root.display()
+            ),
+        )
+        .unwrap();
+        fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
+        Self {
+            source: Source { task: script },
+            dir,
+        }
+    }
+
+    /// Runs `task` as the user would in a terminal and returns what it printed.
+    fn task(&self, args: &[&str]) -> String {
+        let output = Command::new(&self.source.task)
+            .args(["rc.confirmation=off", "rc.verbose=nothing"])
+            .args(args)
+            .output()
+            .unwrap();
+        String::from_utf8(output.stdout).unwrap()
+    }
+
+    fn add(&self, args: &[&str]) {
+        self.task(&[&["add"], args].concat());
+    }
+
+    /// The UUIDs `task next limit:0` lists, in its order.
+    fn next(&self) -> Vec<String> {
+        self.task(&[
+            "rc.recurrence=0",
+            "rc.report.next.columns=uuid",
+            "rc.report.next.labels=UUID",
+            "next",
+            "limit:0",
+        ])
+        .split_whitespace()
+        .map(String::from)
+        .collect()
+    }
+
+    fn refresh(&self) -> State {
+        refresh(State::default(), &self.source)
+    }
+}
+
+fn write_taskrc(root: &Path, extra: &str) {
+    let root_path = root.display();
+    fs::write(
+        root.join("taskrc"),
+        format!("data.location={root_path}/data\nhooks.location={root_path}/hooks\n{extra}"),
+    )
+    .unwrap();
+}
+
+fn uuids(state: &State) -> Vec<String> {
+    state.tasks.iter().map(|task| task.uuid.clone()).collect()
+}
+
+#[test]
+fn lists_every_task_that_next_lists_in_its_order() {
+    let fixture = Fixture::new();
+    for i in 0..30 {
+        let priority = ["priority:", "priority:L", "priority:M", "priority:H"][i % 4];
+        fixture.add(&[priority, &format!("할 일 {i}")]);
+    }
+    fixture.add(&["wait:2099-01-01", "waiting"]);
+    fixture.task(&["1", "done"]);
+
+    let listed = uuids(&fixture.refresh());
+
+    assert_eq!(listed.len(), 29);
+    assert_eq!(listed, fixture.next());
+}
+
+#[test]
+fn follows_the_filter_and_sort_of_the_next_report_in_the_taskrc() {
+    let fixture = Fixture::new();
+    write_taskrc(
+        fixture.dir.path(),
+        "report.next.filter=status:pending +keep limit:page\nreport.next.sort=description+\n",
+    );
+    for description in ["b", "c", "a"] {
+        fixture.add(&["+keep", description]);
+    }
+    fixture.add(&["dropped"]);
+
+    let listed = uuids(&fixture.refresh());
+
+    assert_eq!(listed.len(), 3);
+    assert_eq!(listed, fixture.next());
+}
+
+/// Every Task in the database, read without letting `task` change it. Urgency is left out
+/// because it is computed from the current time.
+fn database(fixture: &Fixture) -> Vec<Value> {
+    let export = fixture.task(&["rc.gc=0", "rc.recurrence=0", "rc.hooks=0", "export"]);
+    let mut tasks: Vec<Value> = serde_json::from_str(&export).unwrap();
+    for task in &mut tasks {
+        task.as_object_mut().unwrap().remove("urgency");
+    }
+    tasks
+}
+
+#[test]
+fn leaves_a_database_with_recurring_tasks_unchanged_and_runs_no_hook() {
+    let fixture = Fixture::new();
+    fixture.add(&["due:yesterday", "recur:daily", "recurring"]);
+    fixture.add(&["plain"]);
+    let marker = fixture.dir.path().join("hook-ran");
+    for event in ["on-launch", "on-exit"] {
+        let hook = fixture.dir.path().join("hooks").join(event);
+        fs::write(&hook, format!("#!/bin/sh\ntouch '{}'\n", marker.display())).unwrap();
+        fs::set_permissions(&hook, fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let before = database(&fixture);
+
+    fixture.refresh();
+
+    assert_eq!(database(&fixture), before);
+    assert!(!marker.exists(), "a hook ran");
+}
+
+#[test]
+fn reads_what_each_row_shows() {
+    let fixture = Fixture::new();
+    fixture.add(&[
+        "project:home.garden",
+        "+outdoor",
+        "+spring",
+        "priority:H",
+        "due:2027-01-02T09:30",
+        "한글 설명",
+    ]);
+    fixture.add(&["bare"]);
+
+    let tasks = fixture.refresh().tasks;
+
+    let full = &tasks[0];
+    assert_eq!(full.description, "한글 설명");
+    assert_eq!(full.project, "home.garden");
+    assert_eq!(full.tags, ["outdoor", "spring"]);
+    assert_eq!(full.priority, "H");
+    // Typed as local time, so it reads back the same in any time zone.
+    let due = full.due.unwrap().format("%Y-%m-%d %H:%M").to_string();
+    assert_eq!(due, "2027-01-02 09:30");
+    assert!(full.urgency > tasks[1].urgency);
+
+    let bare = &tasks[1];
+    assert_eq!((bare.project.as_str(), bare.priority.as_str()), ("", ""));
+    assert!(bare.tags.is_empty() && bare.due.is_none());
+}
+
+fn task<'a>(state: &'a State, description: &str) -> &'a Task {
+    state
+        .tasks
+        .iter()
+        .find(|task| task.description == description)
+        .unwrap()
+}
+
+#[test]
+fn marks_active_and_blocked_tasks() {
+    let fixture = Fixture::new();
+    fixture.add(&["started"]);
+    fixture.task(&["1", "start"]);
+    fixture.add(&["depends:1", "blocked"]);
+    fixture.add(&["wait:2099-01-01", "waiting"]);
+    fixture.add(&["depends:3", "blocked by waiting"]);
+    fixture.add(&["finished"]);
+    fixture.add(&["depends:5", "freed"]);
+    fixture.task(&["5", "done"]);
+
+    let state = fixture.refresh();
+
+    let marks = |description| {
+        let task = task(&state, description);
+        (task.active(), task.blocked)
+    };
+    assert_eq!(marks("started"), (true, false));
+    assert_eq!(marks("blocked"), (false, true));
+    assert_eq!(marks("blocked by waiting"), (false, true));
+    assert_eq!(marks("freed"), (false, false));
+}
+
+#[test]
+fn a_source_with_nothing_to_list_is_empty_without_an_error() {
+    let state = Fixture::new().refresh();
+
+    assert!(state.tasks.is_empty());
+    assert_eq!(state.error, None);
+}
+
+#[test]
+fn a_failed_read_says_why_instead_of_looking_empty() {
+    let fixture = Fixture::new();
+    fs::remove_file(fixture.dir.path().join("taskrc")).unwrap();
+
+    let state = fixture.refresh();
+
+    let error = state.error.expect("an error");
+    assert!(error.contains("rc file"), "{error}");
+}
