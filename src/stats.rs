@@ -92,6 +92,21 @@ pub struct Bucket {
     pub average: Option<Duration>,
 }
 
+/// Whole days, hours and minutes, zero units left out: `1일 2시간 3분`, `0분` when under a minute.
+pub fn format_duration(d: Duration) -> String {
+    let (days, hours, minutes) = (d.num_days(), d.num_hours() % 24, d.num_minutes() % 60);
+    let parts: Vec<String> = [(days, "일"), (hours, "시간"), (minutes, "분")]
+        .iter()
+        .filter(|(n, _)| *n > 0)
+        .map(|(n, unit)| format!("{n}{unit}"))
+        .collect();
+    if parts.is_empty() {
+        "0분".into()
+    } else {
+        parts.join(" ")
+    }
+}
+
 /// The last `period.count()` spans up to the one holding `now`, the oldest first.
 pub fn bucketed(tasks: &[Task], now: DateTime<Local>, period: Period) -> Vec<Bucket> {
     let last = period.start(now.date_naive());

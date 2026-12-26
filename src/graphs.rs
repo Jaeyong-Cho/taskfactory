@@ -3,7 +3,7 @@
 use chrono::Duration;
 use gpui_kit::component::{ActiveTheme as _, StyledExt as _, chart::BarChart, h_flex, v_flex};
 use gpui_kit::*;
-use taskfactory::stats::{Bucket, Period};
+use taskfactory::stats::{Bucket, Period, format_duration};
 
 fn chart(
     title: &str,
@@ -44,13 +44,9 @@ pub fn panel(
 ) -> impl IntoElement {
     let created: usize = weeks.iter().map(|w| w.created).sum();
     let completed: usize = weeks.iter().map(|w| w.completed).sum();
-    let averages: Vec<f64> = weeks
-        .iter()
-        .filter_map(|w| w.average)
-        .map(|d| hours(Some(d)))
-        .collect();
-    let overall =
-        (!averages.is_empty()).then(|| averages.iter().sum::<f64>() / averages.len() as f64);
+    let averages: Vec<Duration> = weeks.iter().filter_map(|w| w.average).collect();
+    let overall = (!averages.is_empty())
+        .then(|| averages.iter().fold(Duration::zero(), |a, d| a + *d) / averages.len() as i32);
     let name = period.name();
     v_flex()
         .id("graphs")
@@ -63,7 +59,7 @@ pub fn panel(
             "최근 {}{} · 생성 {created} · 완료 {completed} · {name} 평균 완료 시간의 평균 {}",
             period.count(),
             period.unit(),
-            overall.map_or("없음".into(), |d| format!("{d:.1}시간"))
+            overall.map_or("없음".into(), format_duration)
         )))
         .child(chart(
             &format!("{name} 생성한 Task"),
