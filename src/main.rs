@@ -244,6 +244,30 @@ impl Taskfactory {
         .detach();
     }
 
+    /// Selects the Task in the table, clearing the `Filter` first if it hides the Task.
+    fn open(&mut self, uuid: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(task) = self.state.tasks.iter().find(|task| task.uuid == uuid) else {
+            return;
+        };
+        if !self.filter.shows(task) {
+            self.filter = Filter::default();
+            self.search
+                .update(cx, |search, cx| search.set_value("", window, cx));
+            self.show_rows(cx);
+        }
+        self.table.update(cx, |table, cx| {
+            if let Some(row) = table
+                .delegate()
+                .tasks
+                .iter()
+                .position(|task| task.uuid == uuid)
+            {
+                table.set_selected_row(row, cx);
+                table.scroll_to_row(row, cx);
+            }
+        });
+    }
+
     /// Lists the projects and tags, and fills the table with the Tasks the `Filter` shows.
     fn show_rows(&mut self, cx: &mut Context<Self>) {
         self.projects = self.filter.projects(&self.state.tasks);
@@ -353,7 +377,15 @@ impl Render for Taskfactory {
                 }),
         );
         // Spans the window's height like the side panel.
-        let detail = (!empty).then(|| detail::panel(selected, self.detail_width, Local::now(), cx));
+        let detail = (!empty).then(|| {
+            detail::panel(
+                selected,
+                &self.state.tasks,
+                self.detail_width,
+                Local::now(),
+                cx,
+            )
+        });
         // Stays when the `Filter` leaves no rows, being the way back.
         let side = self.state.refreshed_at.map(|_| {
             let hidden = if self.filter.hide_completed {

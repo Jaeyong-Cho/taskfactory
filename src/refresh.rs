@@ -307,6 +307,7 @@ pub struct Annotation {
 
 #[derive(Clone)]
 pub struct Dependency {
+    pub uuid: String,
     pub description: String,
     pub status: Status,
 }
@@ -470,6 +471,7 @@ fn resolve_dependencies(source: &Source, tasks: &mut [Task]) -> Result<(), Error
         .chain(&others)
         .map(|task| {
             let dependency = Dependency {
+                uuid: task.uuid.clone(),
                 description: task.description.clone(),
                 status: task.status,
             };
