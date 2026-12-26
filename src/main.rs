@@ -152,6 +152,8 @@ struct Taskfactory {
     tags: Vec<(String, usize)>,
     /// The folded folders of the side panel, by key.
     folded: HashSet<String>,
+    /// Of the side panel, until the user drags its edge.
+    side_width: Pixels,
     table: Entity<TableState<TaskRows>>,
 }
 
@@ -182,6 +184,7 @@ impl Taskfactory {
             projects: Vec::new(),
             tags: Vec::new(),
             folded: HashSet::new(),
+            side_width: px(sidebar::DEFAULT_WIDTH),
             table,
         };
         cx.observe_window_activation(window, |this, window, cx| {
@@ -347,13 +350,19 @@ impl Render for Taskfactory {
             } else {
                 0
             };
-            sidebar::panel(self.state.tasks.len() - hidden, self, cx)
+            sidebar::panel(self.state.tasks.len() - hidden, self.side_width, self, cx)
         });
         h_flex()
             .size_full()
             .items_stretch()
             .bg(cx.theme().background)
             .text_color(cx.theme().foreground)
+            .on_drag_move(
+                cx.listener(|this, e: &DragMoveEvent<sidebar::ResizeDrag>, _, cx| {
+                    this.side_width = sidebar::dragged_width(e.event.position.x);
+                    cx.notify();
+                }),
+            )
             .children(side)
             .child(main)
     }
