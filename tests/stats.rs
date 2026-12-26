@@ -1,7 +1,7 @@
 use chrono::{Local, NaiveDate, TimeZone as _};
 use serde_json::json;
 use taskfactory::refresh::Task;
-use taskfactory::stats::{Period, bucketed};
+use taskfactory::stats::{Period, bucketed, format_duration};
 
 /// Times are UTC strings as Taskwarrior exports them; the test zone makes no difference at noon.
 fn task(status: &str, entry: &str, end: Option<&str>) -> Task {
@@ -79,4 +79,16 @@ fn counts_a_month_and_a_year_across_their_boundaries() {
     let years = bucketed(&tasks, now, Period::Year);
     assert_eq!((years[3].created, years[3].completed), (1, 1));
     assert_eq!((years[4].created, years[4].completed), (1, 0));
+}
+
+#[test]
+fn formats_a_duration_as_whole_days_hours_and_minutes() {
+    use chrono::Duration;
+    assert_eq!(format_duration(Duration::minutes(90)), "1시간 30분");
+    assert_eq!(
+        format_duration(Duration::minutes(26 * 60 + 5)),
+        "1일 2시간 5분"
+    );
+    assert_eq!(format_duration(Duration::days(3)), "3일");
+    assert_eq!(format_duration(Duration::seconds(20)), "0분");
 }
