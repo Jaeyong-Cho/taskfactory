@@ -6,9 +6,10 @@ use gpui_kit::component::{
     chart::BarChart,
     h_flex,
     plot::scale::{Scale as _, ScaleBand},
+    tooltip::Tooltip,
     v_flex,
 };
-use gpui_kit::*;
+use gpui_kit::{prelude::FluentBuilder as _, *};
 use taskfactory::stats::{Bucket, Period, format_duration};
 
 use crate::theme;
@@ -70,7 +71,8 @@ fn stacked(title: &str, period: Period, weeks: &[Bucket], cx: &App) -> impl Into
     let scale = ScaleBand::new(weeks.iter().map(|w| w.start), [0., 1.])
         .padding_inner(0.4)
         .padding_outer(0.2);
-    let columns = weeks.iter().map(|w| {
+    let band = cx.theme().foreground.opacity(0.08);
+    let columns = weeks.iter().enumerate().map(|(i, w)| {
         let total = (w.total_completed + w.in_progress + w.waiting) as f32;
         let bar = v_flex().w_full().h(relative(total / max)).children(
             // The first layer sits at the base.
@@ -79,7 +81,49 @@ fn stacked(title: &str, period: Period, weeks: &[Bucket], cx: &App) -> impl Into
                 (count > 0.).then(|| div().w_full().h(relative(count / total)).bg(rgb(*color)))
             }),
         );
+        let label = period.label(w.start);
+        let counts = layers
+            .each_ref()
+            .map(|(name, color, count)| (*name, *color, count(w)));
         v_flex()
+            .id(("burndown-column", i))
+            .hover(move |this| this.bg(band))
+            .tooltip(move |window, cx| {
+                let label = label.clone();
+                Tooltip::element(move |_, cx| {
+                    let row = |name: &'static str, color: Option<u32>, count: usize| {
+                        h_flex()
+                            .justify_between()
+                            .gap_3()
+                            .child(
+                                h_flex()
+                                    .gap_1p5()
+                                    // Empty without a color, so that the names stay aligned.
+                                    .child(
+                                        div()
+                                            .size_2()
+                                            .rounded(cx.theme().radius.half())
+                                            .when_some(color, |this, color| this.bg(rgb(color))),
+                                    )
+                                    .child(
+                                        div().text_color(cx.theme().muted_foreground).child(name),
+                                    ),
+                            )
+                            .child(count.to_string())
+                    };
+                    v_flex()
+                        .min_w(px(150.))
+                        // With Tooltip's own padding, that of the chart tooltips.
+                        .py_1p5()
+                        .gap_1()
+                        .text_xs()
+                        .child(div().font_semibold().child(label.clone()))
+                        .children(counts.map(|(name, color, count)| row(name, Some(color), count)))
+                        .child(row("전체", None, total as usize))
+                })
+                .build(window, cx)
+            })
+            .tooltip_show_delay(std::time::Duration::ZERO)
             .absolute()
             .left(relative(scale.tick(&w.start).unwrap_or(0.)))
             .w(relative(scale.band_width()))
