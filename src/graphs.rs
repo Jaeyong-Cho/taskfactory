@@ -78,7 +78,7 @@ fn stacked(title: &str, period: Period, weeks: &[Bucket], cx: &App) -> impl Into
                 .child(div().size_3().bg(rgb(*color)))
                 .child(*name)
         }));
-    // BarChart's defaults, as shares of the width, so that the bars line up with those of the other charts.
+    // BarChart's defaults, as shares of the width.
     let scale = ScaleBand::new(weeks.iter().map(|w| w.start), [0., 1.])
         .padding_inner(0.4)
         .padding_outer(0.2);
@@ -175,14 +175,7 @@ fn stacked(title: &str, period: Period, weeks: &[Bucket], cx: &App) -> impl Into
                 .child(div().font_semibold().child(title.to_owned()))
                 .child(legend),
         )
-        .child(
-            div()
-                .relative()
-                .h(px(200.))
-                // The gutter of BarChart's value axis.
-                .ml(px(32.))
-                .children(columns),
-        )
+        .child(div().relative().h(px(200.)).children(columns))
 }
 
 fn hours(duration: Option<Duration>) -> f64 {
