@@ -131,7 +131,7 @@ fn a_selection_that_is_no_longer_listed_is_cleared() {
 }
 
 #[test]
-fn a_search_matches_the_project_or_a_tag_ignoring_case() {
+fn a_search_matches_the_title_an_annotation_the_project_or_a_tag_ignoring_case() {
     let filter = Filter {
         search: "GARD".into(),
         ..Filter::default()
@@ -142,7 +142,21 @@ fn a_search_matches_the_project_or_a_tag_ignoring_case() {
             json!({"project": "home", "tags": ["backyard", "Garden"]}),
             true,
         ),
-        (json!({"project": "home", "tags": ["next"]}), false),
+        (json!({"description": "Water the garden"}), true),
+        (
+            json!({"annotations": [
+                {"description": "first"},
+                {"description": "## Plan\nCall the Gardener"},
+            ]}),
+            true,
+        ),
+        (
+            json!({
+                "project": "home", "tags": ["next"], "description": "Cook",
+                "annotations": [{"description": "Buy rice"}],
+            }),
+            false,
+        ),
         (json!({}), false),
     ] {
         assert_eq!(filter.shows(&task(fields.clone())), shown, "{fields}");

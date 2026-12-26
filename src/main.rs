@@ -12,7 +12,8 @@ use std::time::Duration;
 use chrono::{DateTime, Local};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
-    ActiveTheme as _, Disableable as _, Selectable as _, SelectionKey, Sizable as _, TitleBar,
+    ActiveTheme as _, Disableable as _, Icon, Selectable as _, SelectionKey, Sizable as _,
+    TitleBar,
     button::{Button, ButtonVariants as _},
     h_flex,
     input::{Input, InputEvent, InputState},
@@ -193,7 +194,7 @@ impl Taskfactory {
             }
         })
         .detach();
-        let search = cx.new(|cx| InputState::new(window, cx).placeholder("프로젝트, 태그 검색"));
+        let search = cx.new(|cx| InputState::new(window, cx));
         cx.subscribe(&search, |this, search, event, cx| {
             if matches!(event, InputEvent::Change) {
                 this.filter.search = search.read(cx).value().to_string();
@@ -417,7 +418,18 @@ impl Render for Taskfactory {
                     .text_color(cx.theme().muted_foreground)
                     .child("불러오는 중…")
             }))
-            .child(Input::new(&self.search).small().cleanable(true).w(px(220.)));
+            .child(
+                Input::new(&self.search)
+                    .small()
+                    .aria_label("검색")
+                    .prefix(
+                        Icon::new(IconName::Search)
+                            .size_4()
+                            .text_color(cx.theme().muted_foreground),
+                    )
+                    .cleanable(true)
+                    .w(px(220.)),
+            );
         let weeks = (self.show_stats && self.state.refreshed_at.is_some())
             .then(|| taskfactory::stats::bucketed(&self.state.tasks, Local::now(), self.period));
         let picker = h_flex().gap_1().children(Period::ALL.map(|period| {
