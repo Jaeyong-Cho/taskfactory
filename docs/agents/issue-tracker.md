@@ -15,12 +15,13 @@ Issues and specs for this repo live as Taskwarrior tasks. Use the `task` CLI for
 
 - **Create**: `task rc.confirmation=off rc.verbose=new-uuid add project:taskfactory.<slug> +ticket +ready-for-agent -- "<title>"`. It prints the new UUID. Then add the body from a file: `task rc.confirmation=off <uuid> annotate -- "$(cat <body-file>)"`.
 - **Read**: `task <uuid> export`. It returns JSON with the description, annotations, tags, status, and `depends`.
-- **List open work in the repo**: `task '(project.is:taskfactory or project:taskfactory.)' status:pending export`. A bare `project:taskfactory` also matches other projects that start with the same name.
+- **List open work in the repo**: `scripts/ticket-gate.sh list`, or `task '(project.is:taskfactory or project:taskfactory.)' status:pending export` for JSON. A bare `project:taskfactory` also matches other projects that start with the same name.
 - **List one feature**: `task project.is:taskfactory.<slug> export`. Add `+spec` or `+ticket` to narrow it.
 - **Parent**: the `+spec` task in the same subproject. Also name its title and UUID in the ticket's `## Parent` section.
 - **Blocking**: use native dependencies. Add `depends:<uuid>,<uuid>` when creating, or `task rc.confirmation=off <uuid> modify depends:<blocker-uuid>`. Remove one with `depends:-<blocker-uuid>`. A ticket is unblocked when every blocker is completed.
 - **Frontier**: `task project.is:taskfactory.<slug> +ticket +PENDING +UNBLOCKED -ACTIVE export`.
 - **Claim**: `task rc.confirmation=off <uuid> start`, before any work.
+- **Commit**: add the trailer `Ticket: <uuid>`, naming the started ticket, beside any `Co-Authored-By` line.
 - **Comment**: `task rc.confirmation=off <uuid> annotate -- "<text>"`.
 - **Replace the body**: `task rc.confirmation=off <uuid> denotate "<first line of the body>"`, then annotate with the new body.
 - **Labels**: labels are tags. `task rc.confirmation=off <uuid> modify +<label> -<label>`.
