@@ -2,6 +2,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod detail;
+mod sidebar;
 mod theme;
 
 use std::time::Duration;
@@ -15,13 +16,14 @@ use gpui_kit::component::{
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
+use taskfactory::filter::Filter;
 use taskfactory::refresh::{self, Config, ErrorKind, State};
 
 actions!(taskfactory, [Quit, Refresh]);
 
 /// At first. Fits a laptop screen, and the column widths are chosen to fit in it beside the
-/// detail panel.
-const WINDOW_SIZE: Size<Pixels> = size(px(1280.), px(720.));
+/// side and detail panels.
+const WINDOW_SIZE: Size<Pixels> = size(px(1400.), px(720.));
 
 struct TableColumn {
     key: &'static str,
@@ -81,7 +83,7 @@ const COLUMNS: [TableColumn; 7] = [
 ];
 
 struct TaskRows {
-    /// Those of the `State` that are not hidden.
+    /// Those of the `State` that the `Filter` shows.
     tasks: Vec<refresh::Task>,
     /// The column widths the user has set; empty until a column is resized.
     widths: Vec<Pixels>,
@@ -131,7 +133,10 @@ struct Taskfactory {
     config: Config,
     state: State,
     loading: bool,
-    hide_completed: bool,
+    filter: Filter,
+    /// The projects and tags of the `State` to pick from, with their Task counts.
+    projects: Vec<(String, usize)>,
+    tags: Vec<(String, usize)>,
     table: Entity<TableState<TaskRows>>,
 }
 
@@ -158,7 +163,9 @@ impl Taskfactory {
             config: config(),
             state: State::default(),
             loading: false,
-            hide_completed: false,
+            filter: Filter::default(),
+            projects: Vec::new(),
+            tags: Vec::new(),
             table,
         };
         cx.observe_window_activation(window, |this, window, cx| {
@@ -192,10 +199,13 @@ impl Taskfactory {
         .detach();
     }
 
-    /// Fills the table with the Tasks that are not hidden.
+    /// Lists the projects and tags, and fills the table with the Tasks the `Filter` shows.
     fn show_rows(&mut self, cx: &mut Context<Self>) {
+        self.projects = self.filter.projects(&self.state.tasks);
+        self.tags = self.filter.tags(&self.state.tasks);
+        self.filter.prune(&self.projects, &self.tags);
         let mut tasks = self.state.tasks.clone();
-        tasks.retain(|task| !(self.hide_completed && task.completed()));
+        tasks.retain(|task| self.filter.shows(task));
         self.table.update(cx, |table, cx| {
             table.delegate_mut().tasks = tasks;
             table.refresh(cx);
@@ -246,7 +256,7 @@ impl Render for Taskfactory {
         };
         let completed = self.state.tasks.iter().filter(|t| t.completed()).count();
         let filter = (completed > 0).then(|| {
-            let action = if self.hide_completed {
+            let action = if self.filter.hide_completed {
                 "보기"
             } else {
                 "숨기기"
@@ -256,16 +266,15 @@ impl Render for Taskfactory {
                 .small()
                 .label(format!("완료된 Task {action} ({completed})"))
                 .on_click(cx.listener(|this, _, _, cx| {
-                    this.hide_completed = !this.hide_completed;
+                    this.filter.hide_completed = !this.filter.hide_completed;
                     this.show_rows(cx);
                 }))
         });
-        v_flex()
-            .size_full()
+        let main = v_flex()
+            .flex_1()
+            .min_w_0()
             .p_2()
             .gap_2()
-            .bg(cx.theme().background)
-            .text_color(cx.theme().foreground)
             .children(
                 self.state
                     .context
@@ -289,7 +298,23 @@ impl Render for Taskfactory {
                         )
                         .child(detail::panel(selected, cx)),
                 )
-            })
+            });
+        // Stays when the `Filter` leaves no rows, being the way back.
+        let side = self.state.refreshed_at.map(|_| {
+            let hidden = if self.filter.hide_completed {
+                completed
+            } else {
+                0
+            };
+            sidebar::panel(self.state.tasks.len() - hidden, self, cx)
+        });
+        h_flex()
+            .size_full()
+            .items_stretch()
+            .bg(cx.theme().background)
+            .text_color(cx.theme().foreground)
+            .children(side)
+            .child(main)
     }
 }
 
