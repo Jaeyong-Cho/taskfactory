@@ -336,7 +336,7 @@ impl Render for Taskfactory {
                                     .min_w_0()
                                     .child(DataTable::new(&self.table).stripe(true)),
                             )
-                            .child(detail::panel(selected, cx)),
+                            .child(detail::panel(selected, Local::now(), cx)),
                     )
                 }),
         );
