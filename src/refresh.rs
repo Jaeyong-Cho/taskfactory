@@ -289,6 +289,9 @@ pub struct Task {
     /// Whether it is open and depends on a Task that is neither completed nor deleted.
     #[serde(skip)]
     pub blocked: bool,
+    /// Whether it is open and another open Task, listed or not, depends on it.
+    #[serde(skip)]
+    pub blocking: bool,
     /// The Tasks it depends on, listed or not.
     #[serde(skip)]
     pub dependencies: Vec<Dependency>,
@@ -472,6 +475,11 @@ fn resolve_dependencies(source: &Source, tasks: &mut [Task]) -> Result<(), Error
         unlisted.push("export");
         export(source, &unlisted)?
     };
+    // Asked of Taskwarrior, since a Task that depends on a listed one may be unlisted.
+    let blocking: HashSet<String> = export(source, &["+BLOCKING", "export"])?
+        .into_iter()
+        .map(|task| task.uuid)
+        .collect();
 
     let known: HashMap<String, Dependency> = tasks
         .iter()
@@ -496,6 +504,7 @@ fn resolve_dependencies(source: &Source, tasks: &mut [Task]) -> Result<(), Error
                 .dependencies
                 .iter()
                 .any(|dependency| !dependency.finished());
+        task.blocking = blocking.contains(&task.uuid);
     }
     Ok(())
 }

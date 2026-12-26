@@ -316,6 +316,31 @@ fn marks_active_and_blocked_tasks() {
 }
 
 #[test]
+fn marks_the_tasks_that_block_an_open_one() {
+    let fixture = Fixture::new();
+    fixture.add(&["blocker"]);
+    fixture.add(&["depends:1", "dependent"]);
+    fixture.add(&["blocker of waiting"]);
+    fixture.add(&["depends:3", "wait:2099-01-01", "waiting"]);
+    fixture.add(&["no longer needed"]);
+    fixture.add(&["depends:5", "finished early"]);
+    fixture.add(&["finished blocker"]);
+    fixture.add(&["depends:7", "freed"]);
+    fixture.add(&["plain"]);
+    fixture.task(&["finished early", "done"]);
+    fixture.task(&["finished blocker", "done"]);
+
+    let state = fixture.refresh();
+
+    let blocking = |description| task(&state, description).blocking;
+    assert!(blocking("blocker"));
+    assert!(blocking("blocker of waiting"));
+    assert!(!blocking("no longer needed"));
+    assert!(!blocking("finished blocker"));
+    assert!(!blocking("plain"));
+}
+
+#[test]
 fn a_source_with_nothing_to_list_is_empty_without_an_error() {
     let state = Fixture::new().refresh();
 

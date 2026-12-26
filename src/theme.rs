@@ -107,6 +107,7 @@ pub const IDLE: u32 = 0xa8a29a;
 
 /// Whether the Task is completed, active, blocked, both of these or none, as a colored circle.
 /// The ring shows how many dependencies are finished, full without any. A rotating arc of the same size replaces it while the Task is active.
+/// Beside it stand the finished and all dependencies in numbers, if there are any.
 pub fn state_circle(task: &Task) -> impl IntoElement {
     // Brighter than Token's text colors, which are too dark to tell apart in a circle.
     let color = match (task.active(), task.blocked) {
@@ -116,16 +117,18 @@ pub fn state_circle(task: &Task) -> impl IntoElement {
         (true, false) => rgb(ACTIVE),
         (false, false) => rgb(IDLE),
     };
-    h_flex().h_full().child(
-        ProgressCircle::new(SharedString::from(format!("progress-{}", task.uuid)))
-            .color(Hsla::from(color))
-            .loading(task.active())
-            .value(
-                task.progress()
-                    .map_or(100., |(done, total)| done as f32 / total as f32 * 100.),
-            )
-            .size_4(),
-    )
+    let progress = task.progress();
+    h_flex()
+        .h_full()
+        .gap_1()
+        .child(
+            ProgressCircle::new(SharedString::from(format!("progress-{}", task.uuid)))
+                .color(Hsla::from(color))
+                .loading(task.active())
+                .value(progress.map_or(100., |(done, total)| done as f32 / total as f32 * 100.))
+                .size_4(),
+        )
+        .children(progress.map(|(done, total)| format!("{done}/{total}")))
 }
 
 #[cfg(test)]
