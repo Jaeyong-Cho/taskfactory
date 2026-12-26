@@ -12,7 +12,7 @@ use std::time::Duration;
 use chrono::{DateTime, Local};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
-    ActiveTheme as _, Disableable as _, Selectable as _, SelectionKey, Sizable as _,
+    ActiveTheme as _, Disableable as _, Selectable as _, SelectionKey, Sizable as _, TitleBar,
     button::{Button, ButtonVariants as _},
     h_flex,
     input::{Input, InputEvent, InputState},
@@ -330,11 +330,8 @@ impl Render for Taskfactory {
         let completed = self.state.tasks.iter().filter(|t| t.completed()).count();
         let hiding = self.filter.hide_completed;
         // The icon shows what the table does now; the tooltip says what a click does.
-        let toolbar = h_flex()
-            .px_2()
-            .py_1()
-            .border_b_1()
-            .border_color(cx.theme().border)
+        // Also the window's title bar, so it holds the traffic lights and the Windows buttons.
+        let toolbar = TitleBar::new()
             .child(
                 Button::new("completed")
                     .ghost()
@@ -376,7 +373,7 @@ impl Render for Taskfactory {
         let weeks = self
             .show_stats
             .then(|| taskfactory::stats::weekly(&self.state.tasks, Local::now(), graphs::WEEKS));
-        let main = v_flex().flex_1().min_w_0().child(toolbar).child(
+        let main = v_flex().flex_1().min_w_0().child(
             v_flex()
                 .flex_1()
                 .min_h_0()
@@ -421,11 +418,10 @@ impl Render for Taskfactory {
             };
             sidebar::panel(self.state.tasks.len() - hidden, self.side_width, self, cx)
         });
-        h_flex()
-            .size_full()
+        let panels = h_flex()
+            .flex_1()
+            .min_h_0()
             .items_stretch()
-            .bg(cx.theme().background)
-            .text_color(cx.theme().foreground)
             .on_drag_move(cx.listener(
                 |this, e: &DragMoveEvent<sidebar::ResizeDrag>, window, cx| {
                     let x = e.event.position.x;
@@ -441,7 +437,13 @@ impl Render for Taskfactory {
             ))
             .children(side)
             .child(main)
-            .children(detail)
+            .children(detail);
+        v_flex()
+            .size_full()
+            .bg(cx.theme().background)
+            .text_color(cx.theme().foreground)
+            .child(toolbar)
+            .child(panels)
     }
 }
 
@@ -469,7 +471,7 @@ fn main() {
             cx.set_quit_mode(QuitMode::LastWindowClosed);
             let options = WindowOptions {
                 window_bounds: Some(WindowBounds::centered(None, WINDOW_SIZE, cx)),
-                ..Default::default()
+                ..TitleBar::window_options()
             };
             gpui_kit::open_window(options, cx, |window, cx| {
                 let view = cx.new(|cx| Taskfactory::new(window, cx));
