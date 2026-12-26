@@ -15,6 +15,7 @@ fn config(dir: &TempDir, text: Option<&str>) -> Config {
     }
     Config {
         file,
+        machine: None,
         local_task: None,
         home: None,
         ssh: dir.path().join("no-ssh"),
@@ -38,14 +39,11 @@ fn without_a_file_or_a_local_task_says_where_to_write_one_and_how() {
     let path = config.file.display().to_string();
     assert!(message.contains(&path), "{message}");
     // The example it gives is a file the app accepts.
-    let example: String = message
-        .lines()
-        .filter(|line| line.starts_with("host = ") || line.starts_with("task = "))
-        .map(|line| format!("{line}\n"))
-        .collect();
-    assert_eq!(example.lines().count(), 2, "{message}");
+    let (_, example) = message.split_once("예:\n").expect("an example");
     fs::write(&config.file, example).unwrap();
-    assert_eq!(error(&config).kind, ErrorKind::SshNotFound);
+    let state = refresh(State::default(), &config);
+    assert_eq!(state.error.unwrap().kind, ErrorKind::SshNotFound);
+    assert_eq!(state.machines, ["my-server", "빌드 서버"]);
     // Without a host there is still nothing to read.
     fs::write(&config.file, "task = '/usr/bin/task'\n").unwrap();
     config.local_task = None;
@@ -72,6 +70,12 @@ fn says_what_is_wrong_in_the_file_and_where() {
         ("host = 22\n", &["line 1", "string"]),
         ("host = ''\n", &["`host`"]),
         ("host = 'a'\ntask = ' '\n", &["`task`"]),
+        ("[[machine]]\nname = ' '\nhost = 'a'\n", &["`name`"]),
+        ("[[machine]]\nhost = ''\n", &["`host`"]),
+        ("[[machine]]\nhost = 'a'\ntask = ''\n", &["`task`"]),
+        ("[[machine]]\nname = 'a'\n", &["host"]),
+        ("[[machine]]\nhost = 'a'\nuser = 'b'\n", &["user"]),
+        ("host = 'a'\n[[machine]]\nhost = 'a'\n", &["`a`"]),
     ] {
         let dir = tempfile::tempdir().unwrap();
         let config = config(&dir, Some(text));
@@ -107,4 +111,33 @@ fn reads_a_file_that_starts_with_a_byte_order_mark() {
     let config = config(&dir, Some("\u{feff}host = 'a'\r\n"));
 
     assert_eq!(error(&config).kind, ErrorKind::SshNotFound);
+}
+
+#[test]
+fn lists_the_machines_in_order_named_by_their_host_unless_named() {
+    let dir = tempfile::tempdir().unwrap();
+    let text = "[[machine]]\nhost = 'b'\n[[machine]]\nname = '빌드 서버'\nhost = 'a'\n";
+    let mut config = config(&dir, Some(text));
+
+    // Without a local `task`, the file's machines are all there is.
+    let state = refresh(State::default(), &config);
+    assert_eq!(state.error.unwrap().kind, ErrorKind::SshNotFound);
+    assert_eq!(state.machines, ["b", "빌드 서버"]);
+
+    config.local_task = Some("task".into());
+    let state = refresh(State::default(), &config);
+    assert_eq!(state.machines, ["이 컴퓨터", "b", "빌드 서버"]);
+}
+
+#[test]
+fn keeps_the_machines_listed_until_the_file_can_be_read_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let config = config(&dir, Some("host = 'a'\n[[machine]]\nhost = 'b'\n"));
+    let state = refresh(State::default(), &config);
+    fs::write(&config.file, "host = \n").unwrap();
+
+    let state = refresh(state, &config);
+
+    assert_eq!(state.error.unwrap().kind, ErrorKind::BadConfig);
+    assert_eq!(state.machines, ["a", "b"]);
 }

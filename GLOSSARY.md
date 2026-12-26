@@ -8,8 +8,12 @@ A general-purpose GUI for viewing the tasks held in Taskwarrior.
 A single unit of work held in Taskwarrior. There is only one kind: a spec or a ticket is a **Task** carrying a tag, not a separate concept.
 _Avoid_: Issue, ticket, todo, item
 
+**Machine**:
+A computer whose Taskwarrior the user can attach the app to: this computer or one reached over SSH, registered in the configuration file.
+_Avoid_: Host, remote
+
 **Source**:
-The one Taskwarrior installation whose **Tasks** the app shows, either on this computer or on another reached over SSH.
+The one Taskwarrior installation whose **Tasks** the app shows at a time: that of the attached **Machine**.
 _Avoid_: Backend, server, connection
 
 **Context**:
