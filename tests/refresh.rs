@@ -3,19 +3,22 @@
 
 use std::fs;
 use std::os::unix::fs::PermissionsExt as _;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::time::{Duration, Instant};
 
 use chrono::Local;
 use serde_json::Value;
-use taskfactory::refresh::{ErrorKind, Source, State, Task, refresh};
+use taskfactory::refresh::{Config, ErrorKind, State, Task, refresh};
 use tempfile::TempDir;
 
 /// A Source backed by a temporary database. Its `task` is a script that pins `TASKRC` and
 /// `TASKDATA`, so nothing here can reach the user's own Tasks.
 struct Fixture {
     dir: TempDir,
-    source: Source,
+    /// The script.
+    program: PathBuf,
+    config: Config,
 }
 
 impl Fixture {
@@ -36,15 +39,46 @@ impl Fixture {
         )
         .unwrap();
         fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
+        let config = Config {
+            file: root.join("config.toml"),
+            local_task: Some(script.clone()),
+            ssh: "ssh".into(),
+            timeout: Duration::from_secs(20),
+        };
         Self {
-            source: Source { task: script },
+            program: script,
+            config,
             dir,
         }
     }
 
+    /// Points the app at `host`, whose `task` is this fixture's, reached through a script that
+    /// stands in for `ssh`: it records its arguments and, as `ssh` does, has a shell run the
+    /// words after the host joined by spaces.
+    fn over_ssh(&mut self, host: &str) {
+        let program = self.program.display();
+        fs::write(
+            &self.config.file,
+            format!("host = '{host}'\ntask = \"{program}\"\n"),
+        )
+        .unwrap();
+        let args = self.dir.path().join("ssh-args");
+        self.stand_in_for_ssh(&format!(
+            "printf '%s\\n' \"$@\" >> '{}'\nwhile [ \"$1\" != -- ]; do shift; done\nshift 2\nexec sh -c \"$*\"",
+            args.display()
+        ));
+    }
+
+    fn stand_in_for_ssh(&mut self, script: &str) {
+        let ssh = self.dir.path().join("ssh");
+        fs::write(&ssh, format!("#!/bin/sh\n{script}\n")).unwrap();
+        fs::set_permissions(&ssh, fs::Permissions::from_mode(0o755)).unwrap();
+        self.config.ssh = ssh;
+    }
+
     /// Runs `task` as the user would in a terminal and returns what it printed.
     fn task(&self, args: &[&str]) -> String {
-        let output = Command::new(&self.source.task)
+        let output = Command::new(&self.program)
             .args(["rc.confirmation=off", "rc.verbose=nothing"])
             .args(args)
             .output()
@@ -71,7 +105,7 @@ impl Fixture {
     }
 
     fn refresh(&self) -> State {
-        refresh(State::default(), &self.source)
+        refresh(State::default(), &self.config)
     }
 }
 
@@ -246,14 +280,14 @@ fn a_failure_keeps_the_last_list_and_time_until_a_refresh_succeeds() {
 
     let taskrc = fixture.dir.path().join("taskrc");
     fs::remove_file(taskrc).unwrap();
-    let failed = refresh(first.clone(), &fixture.source);
+    let failed = refresh(first.clone(), &fixture.config);
 
     assert!(failed.error.is_some());
     assert_eq!(uuids(&failed), uuids(&first));
     assert_eq!(failed.refreshed_at, Some(read_at));
 
     write_taskrc(fixture.dir.path(), "");
-    let recovered = refresh(failed, &fixture.source);
+    let recovered = refresh(failed, &fixture.config);
 
     assert_eq!(recovered.error, None);
     assert!(recovered.refreshed_at > Some(read_at));
@@ -262,7 +296,7 @@ fn a_failure_keeps_the_last_list_and_time_until_a_refresh_succeeds() {
 #[test]
 fn says_that_task_was_not_found() {
     let mut fixture = Fixture::new();
-    fixture.source.task = fixture.dir.path().join("missing");
+    fixture.config.local_task = Some(fixture.dir.path().join("missing"));
 
     let error = fixture.refresh().error.expect("an error");
 
@@ -274,7 +308,7 @@ fn says_that_task_was_not_found() {
 #[test]
 fn says_that_the_output_could_not_be_understood() {
     let fixture = Fixture::new();
-    fs::write(&fixture.source.task, "#!/bin/sh\necho 'not json'\n").unwrap();
+    fs::write(&fixture.program, "#!/bin/sh\necho 'not json'\n").unwrap();
 
     let error = fixture.refresh().error.expect("an error");
 
@@ -383,7 +417,7 @@ fn a_context_change_shows_at_the_next_refresh() {
 
     for (name, description) in [("a", "first"), ("b", "second")] {
         fixture.task(&["context", name]);
-        let state = refresh(off.clone(), &fixture.source);
+        let state = refresh(off.clone(), &fixture.config);
         assert_eq!(state.context.as_deref(), Some(name));
         assert_eq!(uuids(&state), [task(&off, description).uuid.clone()]);
     }
@@ -422,4 +456,117 @@ fn leaves_the_context_out_when_the_next_report_does() {
 
     assert_eq!(listed.len(), 2);
     assert_eq!(listed, fixture.next());
+}
+
+#[test]
+fn lists_the_tasks_of_an_ssh_host_without_waiting_for_input() {
+    let mut fixture = Fixture::new();
+    fixture.add(&["remote"]);
+    fixture.over_ssh("my-alias");
+    // Only the configuration file leads to the database.
+    fixture.config.local_task = None;
+
+    let state = fixture.refresh();
+
+    assert_eq!(state.error, None);
+    assert_eq!(uuids(&state), fixture.next());
+    let args = fs::read_to_string(fixture.dir.path().join("ssh-args")).unwrap();
+    for arg in ["BatchMode=yes", "ConnectTimeout=10", "my-alias"] {
+        assert!(args.lines().any(|line| line == arg), "{arg}: {args}");
+    }
+}
+
+#[test]
+fn a_context_filter_and_a_task_path_survive_the_remote_shell() {
+    let mut fixture = Fixture::new();
+    fixture.add(&["project:home", "at home"]);
+    fixture.add(&["+errand", "errand"]);
+    fixture.add(&["elsewhere"]);
+    fixture.task(&["context", "define", "chores", "project:home or +errand"]);
+    fixture.task(&["context", "chores"]);
+    let renamed = fixture.dir.path().join("it's $HOME task");
+    fs::rename(&fixture.program, &renamed).unwrap();
+    fixture.program = renamed;
+    fixture.over_ssh("host");
+
+    let state = fixture.refresh();
+
+    assert_eq!(state.error, None);
+    assert_eq!(state.context.as_deref(), Some("chores"));
+    assert_eq!(state.tasks.len(), 2);
+    assert_eq!(uuids(&state), fixture.next());
+}
+
+/// The error of a refresh whose `ssh` runs `script` instead of connecting.
+fn ssh_error(script: &str) -> (ErrorKind, String) {
+    let mut fixture = Fixture::new();
+    fixture.over_ssh("my-alias");
+    fixture.stand_in_for_ssh(script);
+    let error = fixture.refresh().error.expect("an error");
+    (error.kind, error.to_string())
+}
+
+#[test]
+fn tells_why_ssh_failed() {
+    for (said, expected) in [
+        (
+            "ssh: connect to host my-alias port 22: Connection refused",
+            ErrorKind::Connection,
+        ),
+        (
+            "ssh: connect to host my-alias port 22: Permission denied",
+            ErrorKind::Connection,
+        ),
+        (
+            "me@my-alias: Permission denied (publickey).",
+            ErrorKind::Authentication,
+        ),
+        ("Host key verification failed.", ErrorKind::HostKey),
+    ] {
+        let (kind, message) = ssh_error(&format!("echo '{said}' >&2; exit 255"));
+
+        assert_eq!(kind, expected, "{said}");
+        assert!(
+            message.contains(said) && message.contains("my-alias"),
+            "{message}"
+        );
+    }
+}
+
+#[test]
+fn says_that_the_host_has_no_task() {
+    let mut fixture = Fixture::new();
+    fixture.program = fixture.dir.path().join("missing");
+    fixture.over_ssh("my-alias");
+
+    let error = fixture.refresh().error.expect("an error");
+
+    assert_eq!(error.kind, ErrorKind::RemoteTaskNotFound);
+    let message = error.to_string();
+    assert!(message.contains("missing"), "{message}");
+}
+
+#[test]
+fn says_that_ssh_was_not_found() {
+    let mut fixture = Fixture::new();
+    fixture.over_ssh("my-alias");
+    fixture.config.ssh = fixture.dir.path().join("no-ssh");
+
+    let error = fixture.refresh().error.expect("an error");
+
+    assert_eq!(error.kind, ErrorKind::SshNotFound);
+}
+
+#[test]
+fn gives_up_on_a_source_that_does_not_answer() {
+    let mut fixture = Fixture::new();
+    fixture.over_ssh("my-alias");
+    fixture.stand_in_for_ssh("exec sleep 30");
+    fixture.config.timeout = Duration::from_millis(500);
+    let started = Instant::now();
+
+    let error = fixture.refresh().error.expect("an error");
+
+    assert_eq!(error.kind, ErrorKind::Timeout);
+    assert!(started.elapsed() < Duration::from_secs(10));
 }
