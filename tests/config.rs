@@ -16,6 +16,7 @@ fn config(dir: &TempDir, text: Option<&str>) -> Config {
     Config {
         file,
         local_task: None,
+        home: None,
         ssh: dir.path().join("no-ssh"),
         timeout: Duration::from_secs(5),
     }
