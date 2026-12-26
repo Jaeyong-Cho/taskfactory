@@ -1,6 +1,6 @@
 //! The panel that shows everything about the selected Task.
 
-use crate::sidebar;
+use crate::{Taskfactory, sidebar};
 use chrono::{DateTime, Local};
 use gpui_kit::component::{
     ActiveTheme as _, Sizable as _, StyledExt as _,
@@ -13,6 +13,7 @@ use gpui_kit::component::{
     text::{MarkdownExtensions, TextView},
     v_flex,
 };
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use taskfactory::refresh::{Annotation, Dependency, Task};
 
@@ -27,9 +28,10 @@ pub fn dragged_width(x: Pixels, window: Pixels) -> Pixels {
 
 pub fn panel(
     task: Option<&Task>,
+    tasks: &[Task],
     width: Pixels,
     now: DateTime<Local>,
-    cx: &App,
+    cx: &Context<Taskfactory>,
 ) -> impl IntoElement {
     let content = v_flex().size_full().gap_4().px_3().text_sm();
     // Each Task scrolls from its own top.
@@ -45,7 +47,11 @@ pub fn panel(
             )
             .child(attributes(task, now, cx))
             .children((!task.dependencies.is_empty()).then(|| {
-                section("의존하는 Task", cx).children(task.dependencies.iter().map(dependency))
+                section("의존하는 Task", cx).children(
+                    task.dependencies
+                        .iter()
+                        .map(|item| dependency(item, tasks, cx)),
+                )
             }))
             .children((!task.annotations.is_empty()).then(|| {
                 section("Annotation", cx).children(
@@ -142,8 +148,16 @@ fn attributes(task: &Task, now: DateTime<Local>, cx: &App) -> impl IntoElement {
         }))
 }
 
-fn dependency(dependency: &Dependency) -> impl IntoElement {
+/// A dependency, which opens its Task when that Task is among `tasks`.
+fn dependency(
+    dependency: &Dependency,
+    tasks: &[Task],
+    cx: &Context<Taskfactory>,
+) -> impl IntoElement {
+    let uuid = dependency.uuid.clone();
+    let openable = tasks.iter().any(|task| task.uuid == uuid);
     h_flex()
+        .id(SharedString::from(format!("dependency-{uuid}")))
         .items_start()
         .gap_2()
         .child(
@@ -159,6 +173,11 @@ fn dependency(dependency: &Dependency) -> impl IntoElement {
                 .min_w_0()
                 .child(dependency.description.clone()),
         )
+        .when(openable, |row| {
+            row.cursor_pointer()
+                .hover(|row| row.bg(cx.theme().muted))
+                .on_click(cx.listener(move |this, _, window, cx| this.open(&uuid, window, cx)))
+        })
 }
 
 /// An annotation, read as Markdown, under the time it was added.
