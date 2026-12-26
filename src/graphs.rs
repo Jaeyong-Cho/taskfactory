@@ -14,6 +14,14 @@ use taskfactory::stats::{Bucket, Period};
 
 use crate::theme;
 
+/// The most that fit under a chart in half the default window without overlapping.
+const MAX_LABELS: usize = 8;
+
+/// Every how many bars one is labeled, counted back from the last.
+fn label_stride(bars: usize) -> usize {
+    bars.div_ceil(MAX_LABELS)
+}
+
 fn chart(
     title: &str,
     period: Period,
@@ -22,6 +30,8 @@ fn chart(
     cx: &App,
 ) -> impl IntoElement {
     v_flex()
+        .flex_1()
+        .min_w_0()
         .gap_1()
         .child(div().font_semibold().child(title.to_owned()))
         .child(
@@ -34,6 +44,7 @@ fn chart(
                         let color = cx.theme().chart_1;
                         move |_, _, _, _| color
                     })
+                    .tick_margin(label_stride(weeks.len()))
                     .value_axis(true),
             ),
         )
@@ -144,10 +155,19 @@ fn stacked(title: &str, period: Period, weeks: &[Bucket], cx: &App) -> impl Into
                     .text_xs()
                     .whitespace_nowrap()
                     .text_color(cx.theme().muted_foreground)
-                    .child(period.label(w.start)),
+                    .child(
+                        if (weeks.len() - 1 - i).is_multiple_of(label_stride(weeks.len())) {
+                            period.label(w.start)
+                        } else {
+                            // Keeps the line's height, so that the bars share a base.
+                            " ".into()
+                        },
+                    ),
             )
     });
     v_flex()
+        .flex_1()
+        .min_w_0()
         .gap_1()
         .child(
             h_flex()
@@ -170,25 +190,18 @@ fn hours(duration: Option<Duration>) -> f64 {
 }
 
 /// `picker` chooses the `Period`.
-pub fn panel(
-    period: Period,
-    weeks: &[Bucket],
-    picker: impl IntoElement,
-    cx: &App,
-) -> impl IntoElement {
-    v_flex()
-        .id("graphs")
-        .size_full()
-        .overflow_y_scroll()
-        .p_3()
-        .gap_4()
-        .child(picker)
-        .child(stacked("Burndown", period, weeks, cx))
-        .child(chart(
-            "평균 완료 시간 (시간)",
-            period,
-            weeks,
-            |w| hours(w.average),
-            cx,
-        ))
+pub fn panel(period: Period, weeks: &[Bucket], picker: impl IntoElement, cx: &App) -> Div {
+    v_flex().flex_shrink_0().p_3().gap_4().child(picker).child(
+        h_flex()
+            .items_start()
+            .gap_4()
+            .child(stacked("Burndown", period, weeks, cx))
+            .child(chart(
+                "평균 완료 시간 (시간)",
+                period,
+                weeks,
+                |w| hours(w.average),
+                cx,
+            )),
+    )
 }
