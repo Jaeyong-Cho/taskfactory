@@ -2,6 +2,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod detail;
+mod graphs;
 mod sidebar;
 mod theme;
 
@@ -148,6 +149,8 @@ struct Taskfactory {
     state: State,
     loading: bool,
     filter: Filter,
+    /// Whether the graphs replace the table.
+    show_stats: bool,
     /// The projects and tags of the `State` to pick from, with their Task counts.
     projects: Vec<(String, usize)>,
     tags: Vec<(String, usize)>,
@@ -193,6 +196,7 @@ impl Taskfactory {
             state: State::default(),
             loading: false,
             filter: Filter::default(),
+            show_stats: false,
             projects: Vec::new(),
             tags: Vec::new(),
             folded: HashSet::new(),
@@ -351,8 +355,27 @@ impl Render for Taskfactory {
                         this.show_rows(cx);
                     })),
             )
+            .child(
+                Button::new("stats")
+                    .ghost()
+                    .small()
+                    .icon(IconName::ChartPie)
+                    .selected(self.show_stats)
+                    .tooltip(if self.show_stats {
+                        "목록 보기"
+                    } else {
+                        "통계 보기"
+                    })
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.show_stats = !this.show_stats;
+                        cx.notify();
+                    })),
+            )
             .child(div().flex_1())
             .child(Input::new(&self.search).small().cleanable(true).w(px(220.)));
+        let weeks = self
+            .show_stats
+            .then(|| taskfactory::stats::weekly(&self.state.tasks, Local::now(), graphs::WEEKS));
         let main = v_flex().flex_1().min_w_0().child(toolbar).child(
             v_flex()
                 .flex_1()
@@ -366,8 +389,11 @@ impl Render for Taskfactory {
                         .map(|name| format!("Context: {name}")),
                 )
                 .children(error)
-                .children(notice)
-                .when(!empty, |view| {
+                .children(notice.filter(|_| !self.show_stats))
+                .children(
+                    weeks.map(|weeks| div().flex_1().min_h_0().child(graphs::panel(&weeks, cx))),
+                )
+                .when(!empty && !self.show_stats, |view| {
                     view.child(
                         div()
                             .flex_1()
