@@ -5,7 +5,7 @@ use chrono::{
     DateTime, Datelike as _, Duration, Local, Months, NaiveDateTime, NaiveTime, Timelike as _,
 };
 
-use crate::refresh::Task;
+use crate::refresh::Summary;
 
 /// The length of the spans the Tasks are counted in.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -105,14 +105,14 @@ pub struct Bucket {
 }
 
 /// The last `period.count()` spans up to the one holding `now`, the oldest first.
-pub fn bucketed(tasks: &[Task], now: DateTime<Local>, period: Period) -> Vec<Bucket> {
+pub fn bucketed(tasks: &[Summary], now: DateTime<Local>, period: Period) -> Vec<Bucket> {
     let last = period.start(now.naive_local());
     let span = |at: Option<DateTime<Local>>| at.map(|at| period.start(at.naive_local()));
     (0..period.count() as u32)
         .rev()
         .map(|back| {
             let start = period.back(last, back);
-            let done: Vec<&Task> = tasks
+            let done: Vec<&Summary> = tasks
                 .iter()
                 .filter(|t| t.completed() && span(t.end) == Some(start))
                 .collect();

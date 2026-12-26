@@ -17,7 +17,7 @@ use gpui_kit::component::{
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use taskfactory::refresh::{Annotation, Dependency, Task};
+use taskfactory::refresh::{Annotation, Dependency, Summary, Task};
 
 const MIN_WIDTH: f32 = 280.;
 const MAX_WIDTH: f32 = 800.;
@@ -30,15 +30,15 @@ pub fn dragged_width(x: Pixels, window: Pixels) -> Pixels {
 
 pub fn panel(
     task: Option<&Task>,
-    tasks: &[Task],
-    previous: Option<&Task>,
+    summaries: &[Summary],
+    previous: Option<&str>,
     width: Pixels,
     now: DateTime<Local>,
     cx: &Context<Taskfactory>,
 ) -> impl IntoElement {
     let content = v_flex().size_full().gap_4().px_3().pt_3().text_sm();
     // Each Task scrolls from its own top.
-    let id = SharedString::from(task.map_or("detail", |task| &task.uuid).to_owned());
+    let id = SharedString::from(task.map_or("detail", |task| &task.summary.uuid).to_owned());
     let content = match task {
         None => content
             .items_center()
@@ -60,7 +60,7 @@ pub fn panel(
                 section("의존하는 Task", cx).children(
                     task.dependencies
                         .iter()
-                        .map(|item| dependency(&task.uuid, item, tasks, cx)),
+                        .map(|item| dependency(task, item, summaries, cx)),
                 )
             }))
             .children((!task.annotations.is_empty()).then(|| {
@@ -68,7 +68,7 @@ pub fn panel(
                     task.annotations
                         .iter()
                         .enumerate()
-                        .map(|(index, item)| annotation(&task.uuid, index, item, cx)),
+                        .map(|(index, item)| annotation(&task.summary.uuid, index, item, cx)),
                 )
             })),
     };
@@ -112,12 +112,14 @@ fn section(name: &'static str, cx: &App) -> Div {
 fn attributes(task: &Task, now: DateTime<Local>, cx: &App) -> impl IntoElement {
     let text = |value: &str| (!value.is_empty()).then(|| value.to_owned().into_any_element());
     let date = |at: Option<DateTime<Local>>| at.map(|at| date_time(at).into_any_element());
-    let tags = (!task.tags.is_empty()).then(|| {
+    let summary = &task.summary;
+    let tags = (!summary.tags.is_empty()).then(|| {
         h_flex()
             .flex_wrap()
             .gap_1()
             .children(
-                task.tags
+                summary
+                    .tags
                     .iter()
                     .map(|tag| Tag::secondary().small().child(tag.clone())),
             )
@@ -125,16 +127,16 @@ fn attributes(task: &Task, now: DateTime<Local>, cx: &App) -> impl IntoElement {
     });
     let uuid = h_flex()
         .gap_1()
-        .child(div().min_w_0().child(task.uuid.clone()))
+        .child(div().min_w_0().child(summary.uuid.clone()))
         .child(
-            Clipboard::new(SharedString::from(format!("copy-{}", task.uuid)))
-                .value(task.uuid.clone())
+            Clipboard::new(SharedString::from(format!("copy-{}", summary.uuid)))
+                .value(summary.uuid.clone())
                 .tooltip("UUID 복사"),
         )
         .into_any_element();
     let attributes = [
         ("상태", text(task.state_label())),
-        ("프로젝트", text(&task.project)),
+        ("프로젝트", text(&summary.project)),
         ("태그", tags),
         ("우선순위", text(&task.priority)),
         ("Urgency", text(&format!("{:.1}", task.urgency))),
@@ -142,17 +144,18 @@ fn attributes(task: &Task, now: DateTime<Local>, cx: &App) -> impl IntoElement {
         ("예정", date(task.scheduled)),
         ("대기", date(task.wait)),
         ("만료", date(task.until)),
-        ("시작", date(task.start)),
-        ("생성", date(task.entry)),
+        ("시작", date(summary.start)),
+        ("생성", date(summary.entry)),
         ("수정", date(task.modified)),
-        ("완료", date(task.end)),
+        ("완료", date(summary.end)),
         (
-            if task.completed() {
+            if summary.completed() {
                 "소요 시간"
             } else {
                 "경과 시간"
             },
-            task.elapsed(now)
+            summary
+                .elapsed(now)
                 .map(|elapsed| duration(elapsed).into_any_element()),
         ),
         ("UUID", Some(uuid)),
@@ -167,13 +170,13 @@ fn attributes(task: &Task, now: DateTime<Local>, cx: &App) -> impl IntoElement {
         }))
 }
 
-/// The way back to the `previous` Task.
-fn back(previous: &Task, cx: &Context<Taskfactory>) -> impl IntoElement {
+/// The way back to the Task titled `previous`.
+fn back(previous: &str, cx: &Context<Taskfactory>) -> impl IntoElement {
     let button = Button::new("back")
         .ghost()
         .small()
         .icon(IconName::ArrowLeft)
-        .label(previous.description.clone())
+        .label(previous.to_owned())
         .tooltip_with_action("뒤로", &Back, None)
         // A long description is cut short instead of widening the panel.
         .flex_shrink(1.)
@@ -182,15 +185,16 @@ fn back(previous: &Task, cx: &Context<Taskfactory>) -> impl IntoElement {
     h_flex().child(button)
 }
 
-/// A dependency of the Task `from`, which opens its Task when that Task is among `tasks`.
+/// A dependency of the Task `from`, which opens its Task when that Task is among `summaries`.
 fn dependency(
-    from: &str,
+    from: &Task,
     dependency: &Dependency,
-    tasks: &[Task],
+    summaries: &[Summary],
     cx: &Context<Taskfactory>,
 ) -> impl IntoElement {
-    let (from, uuid) = (from.to_owned(), dependency.uuid.clone());
-    let openable = tasks.iter().any(|task| task.uuid == uuid);
+    let (from, title) = (from.summary.uuid.clone(), from.description.clone());
+    let uuid = dependency.uuid.clone();
+    let openable = summaries.iter().any(|task| task.uuid == uuid);
     h_flex()
         .id(SharedString::from(format!("dependency-{uuid}")))
         .items_start()
@@ -211,9 +215,9 @@ fn dependency(
         .when(openable, |row| {
             row.cursor_pointer()
                 .hover(|row| row.bg(cx.theme().muted))
-                .on_click(
-                    cx.listener(move |this, _, window, cx| this.follow(&from, &uuid, window, cx)),
-                )
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.follow(&from, &title, &uuid, window, cx)
+                }))
         })
 }
 

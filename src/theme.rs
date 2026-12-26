@@ -37,11 +37,11 @@ enum Rule {
 
 /// The first rule that holds for the Task. Unlike Taskwarrior, the weaker ones add nothing.
 fn rule(task: &Task, now: DateTime<Local>) -> Option<Rule> {
-    if task.completed() {
+    if task.summary.completed() {
         Some(Rule::Completed)
-    } else if task.start.is_some() {
+    } else if task.summary.active() {
         Some(Rule::Active)
-    } else if task.tags.iter().any(|tag| tag == "next") {
+    } else if task.summary.tags.iter().any(|tag| tag == "next") {
         Some(Rule::Next)
     } else if task.due.is_some_and(|due| due < now) {
         Some(Rule::Overdue)
@@ -110,8 +110,8 @@ pub const IDLE: u32 = 0xa8a29a;
 /// Beside it stand the finished and all dependencies in numbers, if there are any.
 pub fn state_circle(task: &Task) -> impl IntoElement {
     // Brighter than Token's text colors, which are too dark to tell apart in a circle.
-    let color = match (task.active(), task.blocked) {
-        _ if task.completed() => rgb(COMPLETED),
+    let color = match (task.summary.active(), task.blocked) {
+        _ if task.summary.completed() => rgb(COMPLETED),
         (false, true) => rgb(0xe5484d),
         (true, true) => rgb(0xeab308),
         (true, false) => rgb(ACTIVE),
@@ -122,11 +122,14 @@ pub fn state_circle(task: &Task) -> impl IntoElement {
         .h_full()
         .gap_1()
         .child(
-            ProgressCircle::new(SharedString::from(format!("progress-{}", task.uuid)))
-                .color(Hsla::from(color))
-                .loading(task.active())
-                .value(progress.map_or(100., |(done, total)| done as f32 / total as f32 * 100.))
-                .size_4(),
+            ProgressCircle::new(SharedString::from(format!(
+                "progress-{}",
+                task.summary.uuid
+            )))
+            .color(Hsla::from(color))
+            .loading(task.summary.active())
+            .value(progress.map_or(100., |(done, total)| done as f32 / total as f32 * 100.))
+            .size_4(),
         )
         .children(progress.map(|(done, total)| format!("{done}/{total}")))
 }

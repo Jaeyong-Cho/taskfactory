@@ -1,8 +1,8 @@
 //! Which Tasks the table shows, and the projects and tags there are to pick from.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 
-use crate::refresh::Task;
+use crate::refresh::Summary;
 
 #[derive(Default)]
 pub struct Filter {
@@ -12,10 +12,12 @@ pub struct Filter {
     /// Text that a Task's title, project, one of its tags or one of its annotations must
     /// contain, ignoring case.
     pub search: String,
+    /// The UUIDs of the Tasks whose title or annotations the Source matched to `search`.
+    pub found: HashSet<String>,
 }
 
 impl Filter {
-    pub fn shows(&self, task: &Task) -> bool {
+    pub fn shows(&self, task: &Summary) -> bool {
         self.lists(task)
             && self.project.as_ref().is_none_or(|project| {
                 task.project
@@ -28,7 +30,7 @@ impl Filter {
 
     /// Every project and ancestor of one, each followed by its subprojects, with the number of
     /// Tasks in it or under it. The selection does not narrow them.
-    pub fn projects(&self, tasks: &[Task]) -> Vec<(String, usize)> {
+    pub fn projects(&self, tasks: &[Summary]) -> Vec<(String, usize)> {
         // Keyed by segments, so that `a-b` does not come between `a` and `a.b`.
         let mut counts = BTreeMap::<Vec<&str>, usize>::new();
         for task in tasks.iter().filter(|task| self.lists(task)) {
@@ -47,7 +49,7 @@ impl Filter {
     }
 
     /// The tags with the number of Tasks that carry each. The selection does not narrow them.
-    pub fn tags(&self, tasks: &[Task]) -> Vec<(String, usize)> {
+    pub fn tags(&self, tasks: &[Summary]) -> Vec<(String, usize)> {
         let mut counts = BTreeMap::<&str, usize>::new();
         for tag in tasks
             .iter()
@@ -71,18 +73,17 @@ impl Filter {
         self.tag = self.tag.take().filter(|t| listed(tags, t));
     }
 
-    fn searched(&self, task: &Task) -> bool {
+    fn searched(&self, task: &Summary) -> bool {
         let search = self.search.to_lowercase();
         search.is_empty()
-            || [&task.description, &task.project]
-                .into_iter()
+            || self.found.contains(&task.uuid)
+            || std::iter::once(&task.project)
                 .chain(&task.tags)
-                .chain(task.annotations.iter().map(|item| &item.description))
                 .any(|text| text.to_lowercase().contains(&search))
     }
 
     /// Whether the Task counts toward the lists.
-    fn lists(&self, task: &Task) -> bool {
+    fn lists(&self, task: &Summary) -> bool {
         !(self.hide_completed && task.completed())
     }
 }

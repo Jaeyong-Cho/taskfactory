@@ -64,7 +64,7 @@ pub fn panel(
         .on_click(cx.listener(|this, _, _, cx| {
             this.filter.project = None;
             this.filter.tag = None;
-            this.show_rows(cx);
+            this.filter_changed(cx);
         })),
     ];
 
@@ -109,7 +109,7 @@ pub fn panel(
                 row(key, depth, fold, icon, label, *count, selected, cx).on_click(cx.listener(
                     move |this, _, _, cx| {
                         this.filter.project = (!selected).then(|| name.clone());
-                        this.show_rows(cx);
+                        this.filter_changed(cx);
                     },
                 )),
             );
@@ -136,7 +136,7 @@ pub fn panel(
                 )
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.filter.tag = (!selected).then(|| name.clone());
-                    this.show_rows(cx);
+                    this.filter_changed(cx);
                 })),
             );
         }

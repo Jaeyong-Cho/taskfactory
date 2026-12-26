@@ -1,17 +1,16 @@
 use chrono::{Duration, Local, NaiveDate, NaiveDateTime, TimeZone as _, Utc};
 use serde_json::json;
-use taskfactory::refresh::Task;
+use taskfactory::refresh::Summary;
 use taskfactory::stats::{Bucket, Period, bucketed};
 
 /// Times are UTC strings as Taskwarrior exports them; the test zone makes no difference at noon.
-fn task(status: &str, entry: &str, end: Option<&str>) -> Task {
+fn task(status: &str, entry: &str, end: Option<&str>) -> Summary {
     task_started(status, entry, end, None)
 }
 
-fn task_started(status: &str, entry: &str, end: Option<&str>, start: Option<&str>) -> Task {
+fn task_started(status: &str, entry: &str, end: Option<&str>, start: Option<&str>) -> Summary {
     let mut task = json!({
-        "uuid": entry, "description": "t", "status": status,
-        "entry": entry, "urgency": 0.0,
+        "uuid": entry, "status": status, "entry": entry,
     });
     if let Some(end) = end {
         task["end"] = json!(end);

@@ -7,6 +7,7 @@ mod sidebar;
 mod theme;
 
 use std::collections::HashSet;
+use std::mem;
 use std::time::Duration;
 
 use chrono::{DateTime, Local};
@@ -23,7 +24,7 @@ use gpui_kit::component::{
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use taskfactory::filter::Filter;
-use taskfactory::refresh::{self, Config, ErrorKind, State};
+use taskfactory::refresh::{self, Config, ErrorKind, PAGE_SIZE, State};
 use taskfactory::stats::Period;
 use taskfactory::trail::Trail;
 
@@ -68,7 +69,8 @@ const COLUMNS: [TableColumn; 9] = [
         name: "소요",
         width: 90.,
         cell: |task, now| {
-            task.elapsed(now)
+            task.summary
+                .elapsed(now)
                 .map_or_else(String::new, detail::duration)
                 .into_any_element()
         },
@@ -99,13 +101,13 @@ const COLUMNS: [TableColumn; 9] = [
         key: "project",
         name: "프로젝트",
         width: 105.,
-        cell: |task, _| task.project.clone().into_any_element(),
+        cell: |task, _| task.summary.project.clone().into_any_element(),
     },
     TableColumn {
         key: "tags",
         name: "태그",
         width: 105.,
-        cell: |task, _| task.tags.join(", ").into_any_element(),
+        cell: |task, _| task.summary.tags.join(", ").into_any_element(),
     },
     TableColumn {
         key: "priority",
@@ -116,7 +118,7 @@ const COLUMNS: [TableColumn; 9] = [
 ];
 
 struct TaskRows {
-    /// Those of the `State` that the `Filter` shows.
+    /// The page of the rows that was last loaded.
     tasks: Vec<refresh::Task>,
     /// The column widths the user has set; empty until a column is resized.
     widths: Vec<Pixels>,
@@ -139,7 +141,7 @@ impl TableDelegate for TaskRows {
 
     /// Keeps the selection on its Task when a refresh reorders the rows.
     fn row_key(&self, row: usize, _: &App) -> Option<SelectionKey> {
-        Some(SharedString::from(self.tasks[row].uuid.clone()).into())
+        Some(SharedString::from(self.tasks[row].summary.uuid.clone()).into())
     }
 
     fn render_tr(
@@ -184,6 +186,20 @@ struct Taskfactory {
     detail_width: Pixels,
     table: Entity<TableState<TaskRows>>,
     search: Entity<InputState>,
+    /// The UUIDs of the Tasks the `Filter` shows, in order.
+    rows: Vec<String>,
+    /// The page of `rows` that is asked for, from 0.
+    page: usize,
+    /// Whether the table is to show the asked page from its top when it arrives.
+    turned: bool,
+    /// The Task to select once its page arrives.
+    selecting: Option<String>,
+    /// Of the page on its way. Replacing it cancels the older load.
+    page_load: Option<Task<()>>,
+    /// Why the last page or search failed.
+    page_error: Option<refresh::Error>,
+    /// Of the search on its way. Replacing it cancels the older one.
+    search_load: Option<Task<()>>,
 }
 
 impl Taskfactory {
@@ -206,12 +222,9 @@ impl Taskfactory {
         })
         .detach();
         let search = cx.new(|cx| InputState::new(window, cx));
-        cx.subscribe(&search, |this, search, event, cx| {
+        cx.subscribe(&search, |this, _, event, cx| {
             match event {
-                InputEvent::Change => {
-                    this.filter.search = search.read(cx).value().to_string();
-                    this.show_rows(cx);
-                }
+                InputEvent::Change => this.search_changed(cx),
                 // Folds or unfolds the search box.
                 InputEvent::Focus | InputEvent::Blur => cx.notify(),
                 _ => {}
@@ -236,6 +249,13 @@ impl Taskfactory {
             detail_width: px(detail::DEFAULT_WIDTH),
             table,
             search,
+            rows: Vec::new(),
+            page: 0,
+            turned: false,
+            selecting: None,
+            page_load: None,
+            page_error: None,
+            search_load: None,
         };
         cx.observe_window_activation(window, |this, window, cx| {
             if window.is_window_active() {
@@ -268,58 +288,141 @@ impl Taskfactory {
         self.loading = true;
         cx.notify();
         let (previous, config) = (self.state.clone(), self.config.clone());
-        let work = cx.background_spawn(async move { refresh::refresh(previous, &config) });
+        let search = self.filter.search.clone();
+        let work = cx.background_spawn(async move {
+            let found = (!search.is_empty()).then(|| refresh::find(&config, &search));
+            (refresh::refresh(previous, &config), search, found)
+        });
         cx.spawn(async move |this, cx| {
-            let state = work.await;
+            let (state, search, found) = work.await;
             this.update(cx, |this, cx| {
                 this.state = state;
                 this.loading = false;
+                // The search may have changed while this one ran.
+                if this.filter.search == search {
+                    match found {
+                        Some(Ok(found)) => this.filter.found = found,
+                        // Not in `page_error`, which the page that loads next clears.
+                        Some(Err(error)) => {
+                            this.state.error.get_or_insert(error);
+                        }
+                        None => {}
+                    }
+                }
                 this.show_rows(cx);
             })
         })
         .detach();
     }
 
-    /// Selects the Task in the table, clearing the `Filter` first if it hides the Task.
+    /// Searches for what the search box now holds, once the typing pauses.
+    fn search_changed(&mut self, cx: &mut Context<Self>) {
+        let text = self.search.read(cx).value().trim().to_owned();
+        self.search_load = None;
+        self.page_error = None;
+        cx.notify();
+        if text == self.filter.search {
+            return;
+        }
+        if text.is_empty() {
+            self.filter.search = text;
+            self.filter.found.clear();
+            self.filter_changed(cx);
+            return;
+        }
+        let config = self.config.clone();
+        self.search_load = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(Duration::from_millis(300))
+                .await;
+            let query = text.clone();
+            let found = cx
+                .background_spawn(async move { refresh::find(&config, &query) })
+                .await;
+            // Fails only once the window is gone.
+            let _ = this.update(cx, |this, cx| {
+                this.search_load = None;
+                match found {
+                    Ok(found) => {
+                        this.filter.search = text;
+                        this.filter.found = found;
+                        this.filter_changed(cx);
+                    }
+                    Err(error) => {
+                        this.page_error = Some(error);
+                        cx.notify();
+                    }
+                }
+            });
+        }));
+    }
+
+    /// Selects the Task in the table, clearing the `Filter` first if it hides the Task, and
+    /// turning to its page.
     fn open(&mut self, uuid: &str, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(task) = self.state.tasks.iter().find(|task| task.uuid == uuid) else {
+        let Some(task) = self.state.summaries.iter().find(|task| task.uuid == uuid) else {
             return;
         };
-        if !self.filter.shows(task) {
+        let cleared = !self.filter.shows(task);
+        if cleared {
             self.filter = Filter {
                 // Opening an open Task does not bring the completed ones back.
                 hide_completed: self.filter.hide_completed && !task.completed(),
                 ..Filter::default()
             };
+            self.search_load = None;
             self.search
                 .update(cx, |search, cx| search.set_value("", window, cx));
-            self.show_rows(cx);
+            self.list_rows();
         }
+        let Some(position) = self.rows.iter().position(|row| row == uuid) else {
+            return;
+        };
+        let page = position / PAGE_SIZE;
+        if !cleared && page == self.page && self.page_load.is_none() && self.select(uuid, cx) {
+            self.selecting = None;
+            return;
+        }
+        self.page = page;
+        self.turned = true;
+        self.selecting = Some(uuid.to_owned());
+        self.load_page(cx);
+    }
+
+    /// Selects and scrolls to the Task if it is in the table.
+    fn select(&self, uuid: &str, cx: &mut Context<Self>) -> bool {
         self.table.update(cx, |table, cx| {
-            if let Some(row) = table
-                .delegate()
-                .tasks
-                .iter()
-                .position(|task| task.uuid == uuid)
-            {
+            let tasks = &table.delegate().tasks;
+            let row = tasks.iter().position(|task| task.summary.uuid == uuid);
+            if let Some(row) = row {
                 table.set_selected_row(row, cx);
                 table.scroll_to_row(row, cx);
             }
-        });
+            row.is_some()
+        })
     }
 
-    /// Opens a dependency of the Task `from`, remembering the way back.
-    fn follow(&mut self, from: &str, to: &str, window: &mut Window, cx: &mut Context<Self>) {
-        self.trail.follow(from, to);
+    /// Opens a dependency of the Task `from`, titled `title`, remembering the way back.
+    fn follow(
+        &mut self,
+        from: &str,
+        title: &str,
+        to: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.trail.follow(from, title, to);
         self.open(to, window, cx);
     }
 
-    /// The Task that the selected dependency was opened from, while it is still listed.
-    fn previous(&self, cx: &App) -> Option<&refresh::Task> {
+    /// The title of the Task that the selected dependency was opened from, while it is still
+    /// listed.
+    fn previous(&self, cx: &App) -> Option<&str> {
         let table = self.table.read(cx);
         let selected = table.delegate().tasks.get(table.selected_row()?)?;
-        let uuid = self.trail.previous(&selected.uuid)?;
-        self.state.tasks.iter().find(|task| task.uuid == uuid)
+        let (uuid, title) = self.trail.previous(&selected.summary.uuid)?;
+        let listed = self.state.summaries.iter().any(|task| task.uuid == uuid);
+        listed.then_some(title)
     }
 
     /// Opens the `previous` Task, if there is one.
@@ -331,18 +434,131 @@ impl Taskfactory {
         }
     }
 
-    /// Lists the projects and tags, and fills the table with the Tasks the `Filter` shows.
-    fn show_rows(&mut self, cx: &mut Context<Self>) {
-        self.projects = self.filter.projects(&self.state.tasks);
-        self.tags = self.filter.tags(&self.state.tasks);
+    /// Lists the projects, tags and rows that the `State` and the `Filter` give.
+    fn list_rows(&mut self) {
+        self.projects = self.filter.projects(&self.state.summaries);
+        self.tags = self.filter.tags(&self.state.summaries);
         self.filter.prune(&self.projects, &self.tags);
-        let mut tasks = self.state.tasks.clone();
-        tasks.retain(|task| self.filter.shows(task));
+        self.rows = self
+            .state
+            .summaries
+            .iter()
+            .filter(|task| self.filter.shows(task))
+            .map(|task| task.uuid.clone())
+            .collect();
+    }
+
+    /// Lists anew and loads the page, or the last one if there are now fewer. A Task that is yet
+    /// to be selected may have moved to another page.
+    fn show_rows(&mut self, cx: &mut Context<Self>) {
+        self.list_rows();
+        if let Some(uuid) = &self.selecting
+            && let Some(position) = self.rows.iter().position(|row| row == uuid)
+        {
+            self.page = position / PAGE_SIZE;
+        }
+        self.page = self.page.min(self.rows.len().saturating_sub(1) / PAGE_SIZE);
+        self.load_page(cx);
+    }
+
+    /// Shows the first page of what the user has now narrowed the rows to.
+    fn filter_changed(&mut self, cx: &mut Context<Self>) {
+        self.page = 0;
+        self.turned = true;
+        self.selecting = None;
+        self.show_rows(cx);
+    }
+
+    /// Turns to another page, as a page button does.
+    fn turn(&mut self, page: usize, cx: &mut Context<Self>) {
+        self.page = page;
+        self.turned = true;
+        self.selecting = None;
+        self.load_page(cx);
+    }
+
+    /// Reads the page's Tasks in the background. The table keeps its Tasks until they arrive.
+    fn load_page(&mut self, cx: &mut Context<Self>) {
+        cx.notify();
+        let start = self.page * PAGE_SIZE;
+        let uuids: Vec<String> = self
+            .rows
+            .iter()
+            .skip(start)
+            .take(PAGE_SIZE)
+            .cloned()
+            .collect();
+        if uuids.is_empty() {
+            self.page_load = None;
+            self.page_error = None;
+            self.fill_table(Vec::new(), cx);
+            return;
+        }
+        let (config, blocking) = (self.config.clone(), self.state.blocking.clone());
+        let work = cx.background_spawn(async move { refresh::page(&config, &uuids, &blocking) });
+        self.page_load = Some(cx.spawn(async move |this, cx| {
+            let page = work.await;
+            // Fails only once the window is gone.
+            let _ = this.update(cx, |this, cx| this.arrive(page, cx));
+        }));
+    }
+
+    fn arrive(&mut self, page: Result<Vec<refresh::Task>, refresh::Error>, cx: &mut Context<Self>) {
+        self.page_load = None;
+        cx.notify();
+        let tasks = match page {
+            Ok(tasks) => tasks,
+            Err(error) => {
+                self.page_error = Some(error);
+                return;
+            }
+        };
+        self.page_error = None;
+        self.fill_table(tasks, cx);
+        let turned = mem::take(&mut self.turned);
+        if let Some(uuid) = self.selecting.take() {
+            self.select(&uuid, cx);
+        } else if turned {
+            self.table
+                .update(cx, |table, cx| table.scroll_to_row(0, cx));
+        }
+    }
+
+    fn fill_table(&mut self, tasks: Vec<refresh::Task>, cx: &mut Context<Self>) {
         self.table.update(cx, |table, cx| {
             table.delegate_mut().tasks = tasks;
             table.refresh(cx);
         });
-        cx.notify();
+    }
+
+    /// The buttons that turn the pages, and where among the rows the page is.
+    fn pager(&self, cx: &Context<Self>) -> Div {
+        let (page, total) = (self.page, self.rows.len());
+        let first = page * PAGE_SIZE + 1;
+        let last = total.min(first + PAGE_SIZE - 1);
+        let button = |id: &'static str, label: &'static str, to: Option<usize>| {
+            Button::new(id)
+                .ghost()
+                .small()
+                .label(label)
+                .disabled(to.is_none())
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    if let Some(to) = to {
+                        this.turn(to, cx);
+                    }
+                }))
+        };
+        h_flex()
+            .justify_center()
+            .gap_2()
+            .text_sm()
+            .child(button("previous-page", "이전", page.checked_sub(1)))
+            .child(format!("{first}–{last} / {total}"))
+            .child(button(
+                "next-page",
+                "다음",
+                (last < total).then_some(page + 1),
+            ))
     }
 }
 
@@ -365,10 +581,12 @@ fn config() -> Config {
 impl Render for Taskfactory {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let table = self.table.read(cx);
-        let rows = &table.delegate().tasks;
-        let empty = rows.is_empty();
-        let selected = table.selected_row().and_then(|row| rows.get(row));
-        let error = self.state.error.as_ref().map(|error| {
+        let tasks = &table.delegate().tasks;
+        // Not by the table's Tasks, which are still on their way at first.
+        let empty = self.rows.is_empty();
+        let selected = table.selected_row().and_then(|row| tasks.get(row));
+        let error = self.state.error.as_ref().or(self.page_error.as_ref());
+        let error = error.map(|error| {
             // Setup instructions, with nothing read yet to date.
             if error.kind == ErrorKind::NotConfigured {
                 return error.to_string();
@@ -379,7 +597,8 @@ impl Render for Taskfactory {
             );
             format!("{error}\n마지막 갱신: {read_at}")
         });
-        let completed = self.state.tasks.iter().filter(|t| t.completed()).count();
+        let summaries = &self.state.summaries;
+        let completed = summaries.iter().filter(|t| t.completed()).count();
         // Takes the table's place, saying why it is empty.
         let placeholder = (empty
             && self.state.refreshed_at.is_some()
@@ -405,8 +624,9 @@ impl Render for Taskfactory {
                 .child(text)
         });
         let hiding = self.filter.hide_completed;
-        let searching =
-            !self.filter.search.is_empty() || self.search.focus_handle(cx).is_focused(window);
+        let searching = !self.search.read(cx).value().is_empty()
+            || self.search.focus_handle(cx).is_focused(window);
+        let loading = self.loading || self.page_load.is_some() || self.search_load.is_some();
         // The icon shows what the table does now; the tooltip says what a click does.
         // Also the window's title bar. The detail panel, when shown, ends the window and holds
         // the Windows buttons, and the side panel holds the traffic lights.
@@ -430,7 +650,7 @@ impl Render for Taskfactory {
                     ))
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.filter.hide_completed = !this.filter.hide_completed;
-                        this.show_rows(cx);
+                        this.filter_changed(cx);
                     })),
             )
             .child(
@@ -451,7 +671,7 @@ impl Render for Taskfactory {
             )
             .child(div().flex_1())
             // Not in the content, which would move down for the length of every refresh.
-            .children(self.loading.then(|| {
+            .children(loading.then(|| {
                 div()
                     .pr_2()
                     .text_sm()
@@ -477,7 +697,7 @@ impl Render for Taskfactory {
                     // Most of the window takes no focus, so a click there would leave an empty
                     // box unfolded.
                     .on_mouse_down_out(cx.listener(|this, _, window, cx| {
-                        if this.filter.search.is_empty() {
+                        if this.search.read(cx).value().is_empty() {
                             this.table.focus_handle(cx).focus(window, cx);
                         }
                     }))
@@ -497,7 +717,7 @@ impl Render for Taskfactory {
                     .into_any_element()
             }));
         let weeks = (self.show_stats && self.state.refreshed_at.is_some())
-            .then(|| taskfactory::stats::bucketed(&self.state.tasks, Local::now(), self.period));
+            .then(|| taskfactory::stats::bucketed(summaries, Local::now(), self.period));
         let picker = h_flex().gap_1().children(Period::ALL.map(|period| {
             Button::new(period.name())
                 .ghost()
@@ -538,13 +758,16 @@ impl Render for Taskfactory {
                             .min_h_0()
                             .child(DataTable::new(&self.table).stripe(true)),
                     )
+                })
+                .when(self.rows.len() > PAGE_SIZE, |view| {
+                    view.child(self.pager(cx))
                 }),
         );
         // Spans the window's height like the side panel.
         let detail = (!empty).then(|| {
             detail::panel(
                 selected,
-                &self.state.tasks,
+                summaries,
                 self.previous(cx),
                 self.detail_width,
                 Local::now(),
@@ -558,7 +781,7 @@ impl Render for Taskfactory {
             } else {
                 0
             };
-            sidebar::panel(self.state.tasks.len() - hidden, self.side_width, self, cx)
+            sidebar::panel(summaries.len() - hidden, self.side_width, self, cx)
         });
         h_flex()
             .size_full()

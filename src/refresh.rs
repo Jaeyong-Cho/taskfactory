@@ -29,6 +29,27 @@ const OVERRIDE_REPORTS: [&str; 3] = [
 #[cfg(windows)]
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
+/// The Tasks the table shows at a time.
+pub const PAGE_SIZE: usize = 50;
+
+/// Makes a text report print one Task per line in columns that `summary` can cut apart. A
+/// column is at least as wide as its label, which fixes the widths of the ASCII ones.
+const SUMMARY_REPORT: [&str; 11] = [
+    "rc.verbose=nothing",
+    // Passed by hand, as for `export`.
+    "rc.context=",
+    "rc.color=off",
+    "rc.detection=off",
+    "rc.defaultwidth=0",
+    "rc.print.empty.columns=1",
+    "rc.column.padding=1",
+    "rc.row.padding=0",
+    "rc.indent.report=0",
+    "rc.report.next.columns=uuid,status,entry.epoch,start.epoch,end.epoch,tags.count,tags,project",
+    "rc.report.next.labels=UUID                                ,STATUS   ,ENTRY     ,\
+     START     ,END       ,COUNT,TAGS,PROJECT",
+];
+
 /// What to write in the configuration file, shown when there is none to fall back on.
 const EXAMPLE: &str = r#"
 예:
@@ -183,12 +204,14 @@ impl Source {
 #[derive(Clone, Default)]
 pub struct State {
     /// What the `next` report lists, then the completed Tasks, the last completed first.
-    pub tasks: Vec<Task>,
-    /// The name of the active Context, which narrows `tasks`.
+    pub summaries: Vec<Summary>,
+    /// The UUIDs of the open Tasks that another open Task depends on.
+    pub blocking: HashSet<String>,
+    /// The name of the active Context, which narrows `summaries`.
     pub context: Option<String>,
-    /// Why the last refresh failed. `tasks` then still holds what was read before.
+    /// Why the last refresh failed. `summaries` then still holds what was read before.
     pub error: Option<Error>,
-    /// When `tasks` was read. `None` until a refresh succeeds.
+    /// When `summaries` was read. `None` until a refresh succeeds.
     pub refreshed_at: Option<DateTime<Local>>,
 }
 
@@ -254,34 +277,44 @@ impl fmt::Display for Error {
     }
 }
 
+/// What is read of every listed Task.
 #[derive(Clone, Deserialize)]
-pub struct Task {
+pub struct Summary {
     pub uuid: String,
-    pub description: String,
-    /// Empty when the Task has none, as are `tags` and `priority`.
+    status: Status,
+    /// Empty when the Task has none, as are `tags`.
     #[serde(default)]
     pub project: String,
     #[serde(default)]
     pub tags: Vec<String>,
+    #[serde(default, deserialize_with = "local_time")]
+    pub entry: Option<DateTime<Local>>,
+    #[serde(default, deserialize_with = "local_time")]
+    pub start: Option<DateTime<Local>>,
+    /// When it was completed.
+    #[serde(default, deserialize_with = "local_time")]
+    pub end: Option<DateTime<Local>>,
+}
+
+/// A Task in full, as read for a page of the table.
+#[derive(Clone, Deserialize)]
+pub struct Task {
+    #[serde(flatten)]
+    pub summary: Summary,
+    pub description: String,
+    /// Empty when the Task has none.
     #[serde(default)]
     pub priority: String,
     #[serde(default, deserialize_with = "local_time")]
     pub due: Option<DateTime<Local>>,
     #[serde(default, deserialize_with = "local_time")]
-    pub entry: Option<DateTime<Local>>,
-    #[serde(default, deserialize_with = "local_time")]
     pub modified: Option<DateTime<Local>>,
-    #[serde(default, deserialize_with = "local_time")]
-    pub start: Option<DateTime<Local>>,
     #[serde(default, deserialize_with = "local_time")]
     pub wait: Option<DateTime<Local>>,
     #[serde(default, deserialize_with = "local_time")]
     pub scheduled: Option<DateTime<Local>>,
     #[serde(default, deserialize_with = "local_time")]
     pub until: Option<DateTime<Local>>,
-    /// When it was completed.
-    #[serde(default, deserialize_with = "local_time")]
-    pub end: Option<DateTime<Local>>,
     pub urgency: f64,
     /// In the order they were added.
     #[serde(default)]
@@ -295,7 +328,6 @@ pub struct Task {
     /// The Tasks it depends on, listed or not.
     #[serde(skip)]
     pub dependencies: Vec<Dependency>,
-    status: Status,
     #[serde(default)]
     depends: Vec<String>,
 }
@@ -345,7 +377,7 @@ impl Dependency {
     }
 }
 
-impl Task {
+impl Summary {
     /// Whether someone has started it.
     pub fn active(&self) -> bool {
         self.start.is_some()
@@ -353,13 +385,6 @@ impl Task {
 
     pub fn completed(&self) -> bool {
         matches!(self.status, Status::Completed)
-    }
-
-    /// How many of its dependencies are finished and how many it has, or `None` without any.
-    pub fn progress(&self) -> Option<(usize, usize)> {
-        let total = self.dependencies.len();
-        let done = self.dependencies.iter().filter(|d| d.finished()).count();
-        (total > 0).then_some((done, total))
     }
 
     /// How long it took, from its creation to its completion (`task done` erases `start`), or
@@ -372,13 +397,22 @@ impl Task {
         };
         Some((to - from).max(chrono::Duration::zero()))
     }
+}
+
+impl Task {
+    /// How many of its dependencies are finished and how many it has, or `None` without any.
+    pub fn progress(&self) -> Option<(usize, usize)> {
+        let total = self.dependencies.len();
+        let done = self.dependencies.iter().filter(|d| d.finished()).count();
+        (total > 0).then_some((done, total))
+    }
 
     /// Whether it is completed, active, blocked, both of these or none, in words.
     pub fn state_label(&self) -> &'static str {
-        if self.completed() {
+        if self.summary.completed() {
             return "완료";
         }
-        match (self.active(), self.blocked) {
+        match (self.summary.active(), self.blocked) {
             (true, true) => "진행 중, 막힘",
             (true, false) => "진행 중",
             (false, true) => "막힘",
@@ -397,14 +431,10 @@ fn local_time<'de, D: Deserializer<'de>>(
     Ok(Some(utc.and_utc().with_timezone(&Local)))
 }
 
+/// Reads the summaries of all listed Tasks. On failure, what was read before stays.
 pub fn refresh(previous: State, config: &Config) -> State {
     match Source::of(config).and_then(|source| read(&source)) {
-        Ok((tasks, context)) => State {
-            tasks,
-            context,
-            error: None,
-            refreshed_at: Some(Local::now()),
-        },
+        Ok(state) => state,
         Err(error) => State {
             error: Some(error),
             ..previous
@@ -412,23 +442,145 @@ pub fn refresh(previous: State, config: &Config) -> State {
     }
 }
 
-fn read(source: &Source) -> Result<(Vec<Task>, Option<String>), Error> {
+fn read(source: &Source) -> Result<State, Error> {
     let context = active_context(source)?;
-    let mut next = vec!["limit:0", "export", "next"];
-    let mut completed = vec!["status:completed", "export"];
-    if let Some(filter) = context.as_ref().and_then(|context| context.filter.as_ref()) {
-        next.insert(0, filter);
-        completed.insert(0, filter);
-    }
-    let mut tasks = export(source, &next)?;
-    let mut completed = export(source, &completed)?;
+    let filter = context
+        .as_ref()
+        .and_then(|context| context.filter.as_deref());
+    let mut tasks = summaries(source, filter, None)?;
+    let mut completed = summaries(
+        source,
+        filter,
+        Some("rc.report.next.filter=status:completed"),
+    )?;
     // The user can redefine `next` to list completed Tasks itself.
     let listed: HashSet<&str> = tasks.iter().map(|task| task.uuid.as_str()).collect();
     completed.retain(|task| !listed.contains(task.uuid.as_str()));
     completed.sort_by_key(|task| Reverse(task.end));
     tasks.append(&mut completed);
-    resolve_dependencies(source, &mut tasks)?;
-    Ok((tasks, context.map(|context| context.name)))
+    Ok(State {
+        summaries: tasks,
+        // Asked of Taskwarrior, since a Task that depends on a listed one may be unlisted.
+        blocking: uuids(source, &["+BLOCKING", "_uuids"])?,
+        context: context.map(|context| context.name),
+        error: None,
+        refreshed_at: Some(Local::now()),
+    })
+}
+
+/// What the `next` report lists, narrowed by `filter` and with its own filter replaced by
+/// `report_filter`, if these are given.
+fn summaries(
+    source: &Source,
+    filter: Option<&str>,
+    report_filter: Option<&str>,
+) -> Result<Vec<Summary>, Error> {
+    let mut args = SUMMARY_REPORT.to_vec();
+    args.extend(report_filter);
+    args.extend(filter);
+    args.extend(["limit:0", "next"]);
+    let output = output(source, &args)?;
+    // A report that lists nothing exits with 1; what goes wrong in `task` exits with 2.
+    if output.status.code() == Some(1) && output.stdout.is_empty() {
+        return Ok(Vec::new());
+    }
+    String::from_utf8_lossy(&succeeded(source, output)?)
+        .lines()
+        // A sort with a break, such as `project+/`, separates groups with blank lines.
+        .filter(|line| !line.trim().is_empty())
+        .map(|line| {
+            summary(line).ok_or_else(|| Error::new(ErrorKind::BadOutput, &source.program(), &line))
+        })
+        .collect()
+}
+
+/// One line of the report that `SUMMARY_REPORT` describes.
+fn summary(line: &str) -> Option<Summary> {
+    // Lines are right-trimmed, so they can end before a column does.
+    let column = |from: usize, width: usize| {
+        let text = line.get(from..line.len().min(from + width));
+        text.unwrap_or_default().trim()
+    };
+    let time = |from| match column(from, 10) {
+        "" => Some(None),
+        epoch => DateTime::from_timestamp(epoch.parse().ok()?, 0)
+            .map(|at| Some(at.with_timezone(&Local))),
+    };
+    let uuid = Some(column(0, 36)).filter(|uuid| uuid.len() == 36)?;
+    let status = match column(37, 9) {
+        "Pending" => Status::Pending,
+        "Waiting" => Status::Waiting,
+        "Completed" => Status::Completed,
+        "Deleted" => Status::Deleted,
+        "Recurring" => Status::Recurring,
+        _ => return None,
+    };
+    let count: usize = match column(80, 5) {
+        "" => 0,
+        count => count.strip_prefix('[')?.strip_suffix(']')?.parse().ok()?,
+    };
+    let mut rest = line.get(86..).unwrap_or_default();
+    let mut tags = Vec::new();
+    for _ in 0..count {
+        let (tag, after) = rest
+            .trim_start()
+            .split_once(' ')
+            .unwrap_or((rest.trim(), ""));
+        if tag.is_empty() {
+            return None;
+        }
+        tags.push(tag.to_owned());
+        rest = after;
+    }
+    Some(Summary {
+        uuid: uuid.to_owned(),
+        status,
+        project: rest.trim().to_owned(),
+        tags,
+        entry: time(47)?,
+        start: time(58)?,
+        end: time(69)?,
+    })
+}
+
+/// The Tasks with these UUIDs in full, in this order, leaving out those that are gone.
+/// `blocking` is that of the `State`.
+pub fn page(
+    config: &Config,
+    uuids: &[String],
+    blocking: &HashSet<String>,
+) -> Result<Vec<Task>, Error> {
+    // Without any UUID, `export` would return every Task.
+    if uuids.is_empty() {
+        return Ok(Vec::new());
+    }
+    let source = Source::of(config)?;
+    let mut args: Vec<&str> = uuids.iter().map(String::as_str).collect();
+    args.push("export");
+    let mut exported: HashMap<String, Task> = export(&source, &args)?
+        .into_iter()
+        .map(|task| (task.summary.uuid.clone(), task))
+        .collect();
+    let mut tasks: Vec<Task> = uuids
+        .iter()
+        .filter_map(|uuid| exported.remove(uuid))
+        .collect();
+    resolve_dependencies(&source, &mut tasks, blocking)?;
+    Ok(tasks)
+}
+
+/// The UUIDs of the Tasks whose title or one of whose annotations contains `text`, ignoring
+/// case.
+pub fn find(config: &Config, text: &str) -> Result<HashSet<String>, Error> {
+    let term = format!("description.contains:{text}");
+    let args = ["rc.regex=0", "rc.search.case.sensitive=0", &term, "_uuids"];
+    uuids(&Source::of(config)?, &args)
+}
+
+fn uuids(source: &Source, args: &[&str]) -> Result<HashSet<String>, Error> {
+    let output = run(source, args)?;
+    let text = String::from_utf8_lossy(&output);
+    Ok(text.split_whitespace().map(String::from).collect())
 }
 
 /// The active Context.
@@ -457,9 +609,17 @@ fn active_context(source: &Source) -> Result<Option<Context>, Error> {
     Ok(Some(Context { name, filter }))
 }
 
-fn resolve_dependencies(source: &Source, tasks: &mut [Task]) -> Result<(), Error> {
-    // A dependency can be left out of the list, for example because it is waiting.
-    let listed: HashSet<&str> = tasks.iter().map(|task| task.uuid.as_str()).collect();
+fn resolve_dependencies(
+    source: &Source,
+    tasks: &mut [Task],
+    blocking: &HashSet<String>,
+) -> Result<(), Error> {
+    // A dependency can be off the page, or left out of the list, for example because it is
+    // waiting.
+    let listed: HashSet<&str> = tasks
+        .iter()
+        .map(|task| task.summary.uuid.as_str())
+        .collect();
     let mut unlisted: Vec<&str> = tasks
         .iter()
         .flat_map(|task| &task.depends)
@@ -475,22 +635,17 @@ fn resolve_dependencies(source: &Source, tasks: &mut [Task]) -> Result<(), Error
         unlisted.push("export");
         export(source, &unlisted)?
     };
-    // Asked of Taskwarrior, since a Task that depends on a listed one may be unlisted.
-    let blocking: HashSet<String> = export(source, &["+BLOCKING", "export"])?
-        .into_iter()
-        .map(|task| task.uuid)
-        .collect();
 
     let known: HashMap<String, Dependency> = tasks
         .iter()
         .chain(&others)
         .map(|task| {
             let dependency = Dependency {
-                uuid: task.uuid.clone(),
+                uuid: task.summary.uuid.clone(),
                 description: task.description.clone(),
-                status: task.status,
+                status: task.summary.status,
             };
-            (task.uuid.clone(), dependency)
+            (task.summary.uuid.clone(), dependency)
         })
         .collect();
     for task in tasks {
@@ -499,12 +654,12 @@ fn resolve_dependencies(source: &Source, tasks: &mut [Task]) -> Result<(), Error
             .iter()
             .filter_map(|uuid| known.get(uuid).cloned())
             .collect();
-        task.blocked = !task.completed()
+        task.blocked = !task.summary.completed()
             && task
                 .dependencies
                 .iter()
                 .any(|dependency| !dependency.finished());
-        task.blocking = blocking.contains(&task.uuid);
+        task.blocking = blocking.contains(&task.summary.uuid);
     }
     Ok(())
 }
@@ -517,6 +672,11 @@ fn export(source: &Source, args: &[&str]) -> Result<Vec<Task>, Error> {
 
 /// Runs `task` without letting it change anything and returns what it printed.
 fn run(source: &Source, args: &[&str]) -> Result<Vec<u8>, Error> {
+    succeeded(source, output(source, args)?)
+}
+
+/// Runs `task` without letting it change anything, whether it then succeeds or not.
+fn output(source: &Source, args: &[&str]) -> Result<Output, Error> {
     let mut command = source.command(args);
     command
         .stdin(Stdio::null())
@@ -525,7 +685,7 @@ fn run(source: &Source, args: &[&str]) -> Result<Vec<u8>, Error> {
     // The GUI has no console, so Windows would open one for the child.
     #[cfg(windows)]
     std::os::windows::process::CommandExt::creation_flags(&mut command, CREATE_NO_WINDOW);
-    let output = command
+    command
         .spawn()
         .and_then(|child| output_within(child, source.timeout))
         .map_err(|error| {
@@ -536,7 +696,11 @@ fn run(source: &Source, args: &[&str]) -> Result<Vec<u8>, Error> {
                 _ => ErrorKind::Other,
             };
             Error::new(kind, &source.program(), &error)
-        })?;
+        })
+}
+
+/// What a run printed, or why it failed.
+fn succeeded(source: &Source, output: Output) -> Result<Vec<u8>, Error> {
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr);
         let kind = source.failure(output.status.code(), &stderr);
