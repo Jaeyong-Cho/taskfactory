@@ -1,4 +1,4 @@
-use chrono::{Local, NaiveDate, TimeZone as _};
+use chrono::{Duration, Local, NaiveDate, NaiveDateTime, TimeZone as _, Utc};
 use serde_json::json;
 use taskfactory::refresh::Task;
 use taskfactory::stats::{Period, bucketed, format_duration};
@@ -22,6 +22,13 @@ fn task_started(status: &str, entry: &str, end: Option<&str>, start: Option<&str
     serde_json::from_value(task).unwrap()
 }
 
+fn midnight(y: i32, m: u32, d: u32) -> NaiveDateTime {
+    NaiveDate::from_ymd_opt(y, m, d)
+        .unwrap()
+        .and_hms_opt(0, 0, 0)
+        .unwrap()
+}
+
 #[test]
 fn counts_created_and_completed_per_week_and_averages_the_time_taken() {
     // Wednesday 2026-12-23; its week starts Monday the 21st.
@@ -36,38 +43,35 @@ fn counts_created_and_completed_per_week_and_averages_the_time_taken() {
     let weeks = bucketed(&tasks, now, Period::Week);
     assert_eq!(weeks.len(), 12);
     let weeks = &weeks[10..];
-    assert_eq!(
-        weeks[0].start,
-        NaiveDate::from_ymd_opt(2026, 12, 14).unwrap()
-    );
+    assert_eq!(weeks[0].start, midnight(2026, 12, 14));
     assert_eq!((weeks[0].created, weeks[0].completed), (1, 0));
     assert_eq!(weeks[0].average, None);
-    assert_eq!(
-        weeks[1].start,
-        NaiveDate::from_ymd_opt(2026, 12, 21).unwrap()
-    );
+    assert_eq!(weeks[1].start, midnight(2026, 12, 21));
     assert_eq!((weeks[1].created, weeks[1].completed), (2, 2));
-    assert_eq!(weeks[1].average, Some(chrono::Duration::days(3)));
+    assert_eq!(weeks[1].average, Some(Duration::days(3)));
 }
 
 #[test]
 fn starts_each_span_at_its_first_day() {
     let now = Local.with_ymd_and_hms(2026, 3, 31, 12, 0, 0).unwrap();
-    let starts =
-        |period| -> Vec<NaiveDate> { bucketed(&[], now, period).iter().map(|b| b.start).collect() };
-    let date = |y, m, d| NaiveDate::from_ymd_opt(y, m, d).unwrap();
+    let starts = |period| -> Vec<NaiveDateTime> {
+        bucketed(&[], now, period).iter().map(|b| b.start).collect()
+    };
     let days = starts(Period::Day);
     assert_eq!(
         (days.len(), days[0], days[13]),
-        (14, date(2026, 3, 18), date(2026, 3, 31))
+        (14, midnight(2026, 3, 18), midnight(2026, 3, 31))
     );
     let months = starts(Period::Month);
     assert_eq!(
         (months[0], months[11]),
-        (date(2025, 4, 1), date(2026, 3, 1))
+        (midnight(2025, 4, 1), midnight(2026, 3, 1))
     );
     let years = starts(Period::Year);
-    assert_eq!((years[0], years[4]), (date(2022, 1, 1), date(2026, 1, 1)));
+    assert_eq!(
+        (years[0], years[4]),
+        (midnight(2022, 1, 1), midnight(2026, 1, 1))
+    );
 }
 
 #[test]
@@ -78,10 +82,7 @@ fn counts_a_month_and_a_year_across_their_boundaries() {
         task("pending", "20261201T120000Z", None),
     ];
     let months = bucketed(&tasks, now, Period::Month);
-    assert_eq!(
-        months[0].start,
-        NaiveDate::from_ymd_opt(2026, 1, 1).unwrap()
-    );
+    assert_eq!(months[0].start, midnight(2026, 1, 1));
     assert_eq!((months[11].created, months[11].completed), (1, 0));
     let years = bucketed(&tasks, now, Period::Year);
     assert_eq!((years[3].created, years[3].completed), (1, 1));
@@ -90,7 +91,6 @@ fn counts_a_month_and_a_year_across_their_boundaries() {
 
 #[test]
 fn formats_a_duration_as_whole_days_hours_and_minutes() {
-    use chrono::Duration;
     assert_eq!(format_duration(Duration::minutes(90)), "1시간 30분");
     assert_eq!(
         format_duration(Duration::minutes(26 * 60 + 5)),
@@ -124,4 +124,45 @@ fn splits_the_tasks_created_by_the_end_of_each_span_into_completed_started_and_w
     assert_eq!(standing(10), (0, 0, 3));
     // The week of the 21st, up to now.
     assert_eq!(standing(11), (1, 1, 2));
+}
+
+#[test]
+fn counts_the_last_24_clock_hours_across_midnight() {
+    let local = |d, h, m, s| Local.with_ymd_and_hms(2026, 12, d, h, m, s).unwrap();
+    let utc = |d, h, m, s| {
+        local(d, h, m, s)
+            .with_timezone(&Utc)
+            .format("%Y%m%dT%H%M%SZ")
+            .to_string()
+    };
+    let tasks = [
+        // Created at the first second of 23시, completed at the last second of 01시.
+        task("completed", &utc(22, 23, 0, 0), Some(&utc(23, 1, 59, 59))),
+        // Created at the last second of 23시, completed at the first second of 01시.
+        task("completed", &utc(22, 23, 59, 59), Some(&utc(23, 1, 0, 0))),
+        task_started(
+            "pending",
+            &utc(22, 23, 30, 0),
+            None,
+            Some(&utc(23, 0, 30, 0)),
+        ),
+        task("pending", &utc(23, 0, 0, 0), None),
+    ];
+    let hours = bucketed(&tasks, local(23, 2, 30, 0), Period::Hour);
+    assert_eq!(hours.len(), 24);
+    assert_eq!(hours[0].start, midnight(2026, 12, 22) + Duration::hours(3));
+    assert_eq!(hours[23].start, midnight(2026, 12, 23) + Duration::hours(2));
+    let counts = |hour: usize| (hours[hour].created, hours[hour].completed);
+    assert_eq!(counts(20), (3, 0));
+    assert_eq!(counts(21), (1, 0));
+    assert_eq!(counts(22), (0, 2));
+    assert_eq!(hours[22].average, Some(Duration::hours(2)));
+    let standing = |hour: usize| {
+        let b = &hours[hour];
+        (b.total_completed, b.in_progress, b.waiting)
+    };
+    assert_eq!(standing(19), (0, 0, 0));
+    assert_eq!(standing(20), (0, 0, 3));
+    assert_eq!(standing(21), (0, 1, 3));
+    assert_eq!(standing(22), (2, 1, 1));
 }
