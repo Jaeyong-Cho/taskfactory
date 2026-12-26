@@ -10,12 +10,14 @@ use std::time::Duration;
 
 use gpui_kit::component::{
     ActiveTheme as _, SelectionKey, Sizable as _,
-    button::Button,
+    Disableable as _, Selectable as _,
+    button::{Button, ButtonVariants as _},
     h_flex,
     table::{Column, DataTable, TableDelegate, TableEvent, TableState},
     v_flex,
 };
 use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::assets::IconName;
 use gpui_kit::*;
 use taskfactory::filter::Filter;
 use taskfactory::refresh::{self, Config, ErrorKind, State};
@@ -259,50 +261,63 @@ impl Render for Taskfactory {
             None
         };
         let completed = self.state.tasks.iter().filter(|t| t.completed()).count();
-        let filter = (completed > 0).then(|| {
-            let action = if self.filter.hide_completed {
-                "보기"
-            } else {
-                "숨기기"
-            };
-            Button::new("completed")
-                .outline()
-                .small()
-                .label(format!("완료된 Task {action} ({completed})"))
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.filter.hide_completed = !this.filter.hide_completed;
-                    this.show_rows(cx);
-                }))
-        });
+        let hiding = self.filter.hide_completed;
+        // The icon shows what the table does now; the tooltip says what a click does.
+        let toolbar = h_flex()
+            .px_2()
+            .py_1()
+            .border_b_1()
+            .border_color(cx.theme().border)
+            .child(
+                Button::new("completed")
+                    .ghost()
+                    .small()
+                    .icon(if hiding { IconName::EyeOff } else { IconName::Eye })
+                    .selected(hiding)
+                    .disabled(completed == 0)
+                    .tooltip(format!(
+                        "완료된 Task {} ({completed})",
+                        if hiding { "보기" } else { "숨기기" }
+                    ))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.filter.hide_completed = !this.filter.hide_completed;
+                        this.show_rows(cx);
+                    })),
+            );
         let main = v_flex()
             .flex_1()
             .min_w_0()
-            .p_2()
-            .gap_2()
-            .children(
-                self.state
-                    .context
-                    .as_ref()
-                    .map(|name| format!("Context: {name}")),
-            )
-            .children(error)
-            .children(filter.map(|filter| h_flex().child(filter)))
-            .children(notice)
-            .when(!empty, |view| {
-                view.child(
-                    h_flex()
-                        .flex_1()
-                        .min_h_0()
-                        .items_stretch()
-                        .child(
-                            div()
+            .child(toolbar)
+            .child(
+                v_flex()
+                    .flex_1()
+                    .min_h_0()
+                    .p_2()
+                    .gap_2()
+                    .children(
+                        self.state
+                            .context
+                            .as_ref()
+                            .map(|name| format!("Context: {name}")),
+                    )
+                    .children(error)
+                    .children(notice)
+                    .when(!empty, |view| {
+                        view.child(
+                            h_flex()
                                 .flex_1()
-                                .min_w_0()
-                                .child(DataTable::new(&self.table).stripe(true)),
+                                .min_h_0()
+                                .items_stretch()
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .child(DataTable::new(&self.table).stripe(true)),
+                                )
+                                .child(detail::panel(selected, cx)),
                         )
-                        .child(detail::panel(selected, cx)),
-                )
-            });
+                    }),
+            );
         // Stays when the `Filter` leaves no rows, being the way back.
         let side = self.state.refreshed_at.map(|_| {
             let hidden = if self.filter.hide_completed {
