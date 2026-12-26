@@ -17,6 +17,7 @@ use gpui_kit::component::{
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
+use taskfactory::annotation::{local_path, markdown};
 use taskfactory::refresh::{Annotation, Dependency, Summary, Task};
 
 const MIN_WIDTH: f32 = 280.;
@@ -221,10 +222,11 @@ fn dependency(
         })
 }
 
-/// An annotation, read as Markdown, under the time it was added.
+/// An annotation, read as Markdown with its images, under the time it was added.
 fn annotation(uuid: &str, index: usize, annotation: &Annotation, cx: &App) -> impl IntoElement {
-    // Markdown joins the lines of a paragraph unless they end in two spaces.
-    let text = annotation.description.replace('\n', "  \n");
+    let text = markdown(&annotation.description);
+    // The view decodes `data:` images only while it has no source of ours.
+    let embedded = text.contains("](data:");
     v_flex()
         .gap_1()
         .p_2()
@@ -239,7 +241,22 @@ fn annotation(uuid: &str, index: usize, annotation: &Annotation, cx: &App) -> im
         .child(
             TextView::markdown(SharedString::from(format!("{uuid}-{index}")), text)
                 // Keeps text such as `<uuid>` visible.
-                .markdown_extensions(MarkdownExtensions::default().raw_html(false)),
+                .markdown_extensions(MarkdownExtensions::default().raw_html(false))
+                .when(!embedded, |view| {
+                    view.image_source(|uri| match local_path(uri, dirs::home_dir().as_deref()) {
+                        Some(path) => path.into(),
+                        None => uri.clone().into(),
+                    })
+                })
+                .on_link_click(|url, event, _, cx| {
+                    if event.is_right_click() {
+                        return;
+                    }
+                    match local_path(url, dirs::home_dir().as_deref()) {
+                        Some(path) => cx.open_with_system(&path),
+                        None => cx.open_url(url),
+                    }
+                }),
         )
 }
 
