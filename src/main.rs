@@ -332,20 +332,15 @@ impl Render for Taskfactory {
                 .children(notice)
                 .when(!empty, |view| {
                     view.child(
-                        h_flex()
+                        div()
                             .flex_1()
                             .min_h_0()
-                            .items_stretch()
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .child(DataTable::new(&self.table).stripe(true)),
-                            )
-                            .child(detail::panel(selected, self.detail_width, Local::now(), cx)),
+                            .child(DataTable::new(&self.table).stripe(true)),
                     )
                 }),
         );
+        // Spans the window's height like the side panel.
+        let detail = (!empty).then(|| detail::panel(selected, self.detail_width, Local::now(), cx));
         // Stays when the `Filter` leaves no rows, being the way back.
         let side = self.state.refreshed_at.map(|_| {
             let hidden = if self.filter.hide_completed {
@@ -375,6 +370,7 @@ impl Render for Taskfactory {
             ))
             .children(side)
             .child(main)
+            .children(detail)
     }
 }
 
