@@ -90,6 +90,12 @@ pub struct Bucket {
     pub completed: usize,
     /// Of those completed in the span, from creation to completion. `None` if there are none.
     pub average: Option<Duration>,
+    /// Of the Tasks created by the end of the span, those completed by then.
+    pub total_completed: usize,
+    /// Of those created by then, the open ones started by then. Only a Task's current `start` is known.
+    pub in_progress: usize,
+    /// The rest of those created by then.
+    pub waiting: usize,
 }
 
 /// The last `period.count()` spans up to the one holding `now`, the oldest first.
@@ -109,11 +115,27 @@ pub fn bucketed(tasks: &[Task], now: DateTime<Local>, period: Period) -> Vec<Buc
             let average = (!took.is_empty())
                 .then(|| took.iter().fold(Duration::zero(), |a, d| a + *d) / took.len() as i32);
             let completed = done.len();
+            // The span ends where the next begins, or now.
+            let until = match back {
+                0 => now.date_naive() + Duration::days(1),
+                _ => period.back(last, back - 1),
+            };
+            let before = |at: Option<DateTime<Local>>| at.is_some_and(|at| at.date_naive() < until);
+            let existing = || tasks.iter().filter(|t| before(t.entry));
+            let total_completed = existing()
+                .filter(|t| t.completed() && before(t.end))
+                .count();
+            let in_progress = existing()
+                .filter(|t| !(t.completed() && before(t.end)) && before(t.start))
+                .count();
             Bucket {
                 start,
                 created,
                 completed,
                 average,
+                total_completed,
+                in_progress,
+                waiting: existing().count() - total_completed - in_progress,
             }
         })
         .collect()

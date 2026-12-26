@@ -100,16 +100,21 @@ pub fn style_row(row: Stateful<Div>, task: &Task, cx: &App) -> Stateful<Div> {
     }
 }
 
+/// The state circle's colors for a completed, an active and an idle Task; the statistics stack bars in them.
+pub const COMPLETED: u32 = 0x3b82f6;
+pub const ACTIVE: u32 = 0x30a46c;
+pub const IDLE: u32 = 0xa8a29a;
+
 /// Whether the Task is completed, active, blocked, both of these or none, as a colored circle.
 /// The ring shows how many dependencies are finished, full without any. A rotating arc of the same size replaces it while the Task is active.
 pub fn state_circle(task: &Task) -> impl IntoElement {
     // Brighter than Token's text colors, which are too dark to tell apart in a circle.
     let color = match (task.active(), task.blocked) {
-        _ if task.completed() => rgb(0x3b82f6),
+        _ if task.completed() => rgb(COMPLETED),
         (false, true) => rgb(0xe5484d),
         (true, true) => rgb(0xeab308),
-        (true, false) => rgb(0x30a46c),
-        (false, false) => rgb(0xa8a29a),
+        (true, false) => rgb(ACTIVE),
+        (false, false) => rgb(IDLE),
     };
     h_flex().h_full().child(
         ProgressCircle::new(SharedString::from(format!("progress-{}", task.uuid)))
