@@ -69,12 +69,6 @@ const COLUMNS: [TableColumn; 8] = [
         cell: |task, _| task.description.clone().into_any_element(),
     },
     TableColumn {
-        key: "priority",
-        name: "우선순위",
-        width: 70.,
-        cell: |task, _| task.priority.clone().into_any_element(),
-    },
-    TableColumn {
         key: "due",
         name: "마감",
         width: 140.,
@@ -95,6 +89,12 @@ const COLUMNS: [TableColumn; 8] = [
         name: "태그",
         width: 105.,
         cell: |task, _| task.tags.join(", ").into_any_element(),
+    },
+    TableColumn {
+        key: "priority",
+        name: "우선순위",
+        width: 70.,
+        cell: |task, _| task.priority.clone().into_any_element(),
     },
 ];
 
