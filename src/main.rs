@@ -32,6 +32,10 @@ actions!(taskfactory, [Quit, Refresh, Back]);
 /// side and detail panels.
 const WINDOW_SIZE: Size<Pixels> = size(px(1400.), px(720.));
 
+/// Of the statistics above the table: the period picker, the summary and the whole Burndown chart.
+/// The rest is scrolled to.
+const STATS_HEIGHT: Pixels = px(350.);
+
 struct TableColumn {
     key: &'static str,
     name: &'static str,
@@ -153,7 +157,7 @@ struct Taskfactory {
     filter: Filter,
     /// The way back from the dependencies opened.
     trail: Trail,
-    /// Whether the graphs replace the table.
+    /// Whether the graphs show above the table.
     show_stats: bool,
     /// The span the statistics are counted in.
     period: Period,
@@ -201,10 +205,13 @@ impl Taskfactory {
             config: config(),
             state: State::default(),
             loading: false,
-            filter: Filter::default(),
+            filter: Filter {
+                hide_completed: true,
+                ..Filter::default()
+            },
             trail: Trail::default(),
-            show_stats: false,
-            period: Period::Week,
+            show_stats: true,
+            period: Period::Day,
             projects: Vec::new(),
             tags: Vec::new(),
             folded: HashSet::new(),
@@ -262,7 +269,11 @@ impl Taskfactory {
             return;
         };
         if !self.filter.shows(task) {
-            self.filter = Filter::default();
+            self.filter = Filter {
+                // Opening an open Task does not bring the completed ones back.
+                hide_completed: self.filter.hide_completed && !task.completed(),
+                ..Filter::default()
+            };
             self.search
                 .update(cx, |search, cx| search.set_value("", window, cx));
             self.show_rows(cx);
@@ -393,7 +404,7 @@ impl Render for Taskfactory {
                     .icon(IconName::ChartPie)
                     .selected(self.show_stats)
                     .tooltip(if self.show_stats {
-                        "목록 보기"
+                        "통계 숨기기"
                     } else {
                         "통계 보기"
                     })
@@ -404,8 +415,7 @@ impl Render for Taskfactory {
             )
             .child(div().flex_1())
             .child(Input::new(&self.search).small().cleanable(true).w(px(220.)));
-        let weeks = self
-            .show_stats
+        let weeks = (self.show_stats && self.state.refreshed_at.is_some())
             .then(|| taskfactory::stats::bucketed(&self.state.tasks, Local::now(), self.period));
         let picker = h_flex().gap_1().children(Period::ALL.map(|period| {
             Button::new(period.name())
@@ -431,14 +441,19 @@ impl Render for Taskfactory {
                         .map(|name| format!("Context: {name}")),
                 )
                 .children(error)
-                .children(notice.filter(|_| !self.show_stats))
+                .children(notice)
                 .children(weeks.map(|weeks| {
                     div()
-                        .flex_1()
-                        .min_h_0()
+                        .map(|pane| {
+                            if empty {
+                                pane.flex_1().min_h_0()
+                            } else {
+                                pane.h(STATS_HEIGHT).flex_shrink_0()
+                            }
+                        })
                         .child(graphs::panel(self.period, &weeks, picker, cx))
                 }))
-                .when(!empty && !self.show_stats, |view| {
+                .when(!empty, |view| {
                     view.child(
                         div()
                             .flex_1()
