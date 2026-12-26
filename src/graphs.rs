@@ -1,4 +1,4 @@
-//! The statistics view: bar charts of the Tasks created, completed and the time they took.
+//! The statistics view: bar charts of how the Tasks stand and the time the completed ones took.
 
 use chrono::Duration;
 use gpui_kit::component::{ActiveTheme as _, StyledExt as _, chart::BarChart, h_flex, v_flex};
@@ -20,7 +20,6 @@ fn chart(
         .child(
             div().h(px(200.)).child(
                 BarChart::new(weeks.to_vec())
-                    // The three charts share this construction site, so they would share one hover state.
                     .id(title.to_owned())
                     .band(move |w| period.label(w.start))
                     .value(value)
@@ -132,20 +131,6 @@ pub fn panel(
             &format!("{name} Burndown: 생성 / 진행 중 / 완료한 Task"),
             period,
             weeks,
-            cx,
-        ))
-        .child(chart(
-            &format!("{name} 생성한 Task"),
-            period,
-            weeks,
-            |w| w.created as f64,
-            cx,
-        ))
-        .child(chart(
-            &format!("{name} 완료한 Task"),
-            period,
-            weeks,
-            |w| w.completed as f64,
             cx,
         ))
         .child(chart(
