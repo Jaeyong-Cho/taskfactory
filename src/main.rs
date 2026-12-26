@@ -368,9 +368,31 @@ impl Render for Taskfactory {
             );
             format!("{error}\n마지막 갱신: {read_at}")
         });
-        let notice = (empty && self.state.refreshed_at.is_some() && self.state.error.is_none())
-            .then_some("보여줄 Task가 없습니다.");
         let completed = self.state.tasks.iter().filter(|t| t.completed()).count();
+        // Takes the table's place, saying why it is empty.
+        let placeholder = (empty
+            && self.state.refreshed_at.is_some()
+            && self.state.error.is_none())
+        .then(|| {
+            let filter = &self.filter;
+            let (icon, text) =
+                if !filter.search.is_empty() || filter.project.is_some() || filter.tag.is_some() {
+                    (IconName::Search, "조건에 맞는 Task가 없습니다.")
+                } else if completed > 0 {
+                    (IconName::CircleCheck, "모든 Task를 완료했습니다.")
+                } else {
+                    (IconName::Inbox, "아직 Task가 없습니다.")
+                };
+            v_flex()
+                .flex_1()
+                .items_center()
+                .justify_center()
+                .gap_2()
+                .text_sm()
+                .text_color(cx.theme().muted_foreground)
+                .child(Icon::new(icon).size_8())
+                .child(text)
+        });
         let hiding = self.filter.hide_completed;
         let searching =
             !self.filter.search.is_empty() || self.search.focus_handle(cx).is_focused(window);
@@ -489,18 +511,15 @@ impl Render for Taskfactory {
                         .map(|name| format!("Context: {name}")),
                 )
                 .children(error)
-                .children(notice)
                 .children(weeks.map(|weeks| {
-                    div()
-                        .map(|pane| {
-                            if empty {
-                                pane.flex_1().min_h_0()
-                            } else {
-                                pane.h(STATS_HEIGHT).flex_shrink_0()
-                            }
-                        })
-                        .child(graphs::panel(self.period, &weeks, picker, cx))
+                    div().h(STATS_HEIGHT).flex_shrink_0().child(graphs::panel(
+                        self.period,
+                        &weeks,
+                        picker,
+                        cx,
+                    ))
                 }))
+                .children(placeholder)
                 .when(!empty, |view| {
                     view.child(
                         div()
