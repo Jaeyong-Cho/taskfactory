@@ -6,8 +6,9 @@ use std::os::unix::fs::PermissionsExt as _;
 use std::path::Path;
 use std::process::Command;
 
+use chrono::Local;
 use serde_json::Value;
-use taskfactory::refresh::{Source, State, Task, refresh};
+use taskfactory::refresh::{ErrorKind, Source, State, Task, refresh};
 use tempfile::TempDir;
 
 /// A Source backed by a temporary database. Its `task` is a script that pins `TASKRC` and
@@ -229,5 +230,53 @@ fn a_failed_read_says_why_instead_of_looking_empty() {
     let state = fixture.refresh();
 
     let error = state.error.expect("an error");
-    assert!(error.contains("rc file"), "{error}");
+    assert_eq!(error.kind, ErrorKind::NoTaskrc);
+    let message = error.to_string();
+    assert!(message.contains(".taskrc"), "{message}");
+}
+
+#[test]
+fn a_failure_keeps_the_last_list_and_time_until_a_refresh_succeeds() {
+    let fixture = Fixture::new();
+    fixture.add(&["kept"]);
+    let before = Local::now();
+    let first = fixture.refresh();
+    let read_at = first.refreshed_at.expect("a time");
+    assert!(before <= read_at && read_at <= Local::now());
+
+    let taskrc = fixture.dir.path().join("taskrc");
+    fs::remove_file(taskrc).unwrap();
+    let failed = refresh(first.clone(), &fixture.source);
+
+    assert!(failed.error.is_some());
+    assert_eq!(uuids(&failed), uuids(&first));
+    assert_eq!(failed.refreshed_at, Some(read_at));
+
+    write_taskrc(fixture.dir.path(), "");
+    let recovered = refresh(failed, &fixture.source);
+
+    assert_eq!(recovered.error, None);
+    assert!(recovered.refreshed_at > Some(read_at));
+}
+
+#[test]
+fn says_that_task_was_not_found() {
+    let mut fixture = Fixture::new();
+    fixture.source.task = fixture.dir.path().join("missing");
+
+    let error = fixture.refresh().error.expect("an error");
+
+    assert_eq!(error.kind, ErrorKind::TaskNotFound);
+    let message = error.to_string();
+    assert!(message.contains("missing"), "{message}");
+}
+
+#[test]
+fn says_that_the_output_could_not_be_understood() {
+    let fixture = Fixture::new();
+    fs::write(&fixture.source.task, "#!/bin/sh\necho 'not json'\n").unwrap();
+
+    let error = fixture.refresh().error.expect("an error");
+
+    assert_eq!(error.kind, ErrorKind::BadOutput);
 }

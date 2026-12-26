@@ -1,6 +1,8 @@
 //! Reads the Tasks of a Source. Independent of GPUI.
 
 use std::collections::HashSet;
+use std::fmt;
+use std::io;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 
@@ -25,7 +27,38 @@ pub struct Source {
 pub struct State {
     pub tasks: Vec<Task>,
     /// Why the last refresh failed. `tasks` then still holds what was read before.
-    pub error: Option<String>,
+    pub error: Option<Error>,
+    /// When `tasks` was read. `None` until a refresh succeeds.
+    pub refreshed_at: Option<DateTime<Local>>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Error {
+    pub kind: ErrorKind,
+    /// The program that was run and what it or the system said.
+    detail: String,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ErrorKind {
+    TaskNotFound,
+    NoTaskrc,
+    BadOutput,
+    Other,
+}
+
+impl fmt::Display for Error {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        let summary = match self.kind {
+            ErrorKind::TaskNotFound => "`task` 프로그램을 찾을 수 없습니다.",
+            ErrorKind::NoTaskrc => {
+                "`.taskrc` 파일이 없습니다. 터미널에서 `task`를 한 번 실행해 만드세요."
+            }
+            ErrorKind::BadOutput => "`task`의 출력을 읽을 수 없습니다.",
+            ErrorKind::Other => "`task` 실행에 실패했습니다.",
+        };
+        write!(f, "{summary}\n{}", self.detail)
+    }
 }
 
 #[derive(Clone, Deserialize)]
@@ -74,7 +107,11 @@ fn local_time<'de, D: Deserializer<'de>>(
 
 pub fn refresh(previous: State, source: &Source) -> State {
     match read(source) {
-        Ok(tasks) => State { tasks, error: None },
+        Ok(tasks) => State {
+            tasks,
+            error: None,
+            refreshed_at: Some(Local::now()),
+        },
         Err(error) => State {
             error: Some(error),
             ..previous
@@ -82,13 +119,13 @@ pub fn refresh(previous: State, source: &Source) -> State {
     }
 }
 
-fn read(source: &Source) -> Result<Vec<Task>, String> {
+fn read(source: &Source) -> Result<Vec<Task>, Error> {
     let mut tasks = export(source, &["limit:0", "export", "next"])?;
     mark_blocked(source, &mut tasks)?;
     Ok(tasks)
 }
 
-fn mark_blocked(source: &Source, tasks: &mut [Task]) -> Result<(), String> {
+fn mark_blocked(source: &Source, tasks: &mut [Task]) -> Result<(), Error> {
     // A dependency can be left out of the list, for example because it is waiting.
     let listed: HashSet<&str> = tasks.iter().map(|task| task.uuid.as_str()).collect();
     let mut unlisted: Vec<&str> = tasks
@@ -119,19 +156,34 @@ fn mark_blocked(source: &Source, tasks: &mut [Task]) -> Result<(), String> {
     Ok(())
 }
 
-fn export(source: &Source, args: &[&str]) -> Result<Vec<Task>, String> {
+fn export(source: &Source, args: &[&str]) -> Result<Vec<Task>, Error> {
     let program = source.task.display();
     let mut command = Command::new(&source.task);
     command.args(READ_ONLY).args(args).stdin(Stdio::null());
     // The GUI has no console, so Windows would open one for the child.
     #[cfg(windows)]
     std::os::windows::process::CommandExt::creation_flags(&mut command, CREATE_NO_WINDOW);
-    let output = command
-        .output()
-        .map_err(|error| format!("{program}: {error}"))?;
+    let fail = |kind, said: &dyn fmt::Display| Error {
+        kind,
+        detail: format!("{program}: {said}"),
+    };
+    let output = command.output().map_err(|error| {
+        let kind = match error.kind() {
+            io::ErrorKind::NotFound => ErrorKind::TaskNotFound,
+            _ => ErrorKind::Other,
+        };
+        fail(kind, &error)
+    })?;
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr);
-        return Err(format!("{program}: {}\n{}", output.status, stderr.trim()));
+        // What Taskwarrior 3 says before it gives up for lack of a `.taskrc`.
+        let kind = if stderr.contains("Cannot proceed without rc file") {
+            ErrorKind::NoTaskrc
+        } else {
+            ErrorKind::Other
+        };
+        let said = format!("{}\n{}", output.status, stderr.trim());
+        return Err(fail(kind, &said));
     }
-    serde_json::from_slice(&output.stdout).map_err(|error| format!("{program}: {error}"))
+    serde_json::from_slice(&output.stdout).map_err(|error| fail(ErrorKind::BadOutput, &error))
 }

@@ -10,7 +10,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use taskfactory::refresh::{self, Source, State};
 
-actions!(taskfactory, [Quit]);
+actions!(taskfactory, [Quit, Refresh]);
 
 struct TaskRows(Vec<refresh::Task>);
 
@@ -80,13 +80,24 @@ impl Taskfactory {
             loading: false,
             table: cx.new(|cx| TableState::new(TaskRows(Vec::new()), window, cx)),
         };
+        cx.observe_window_activation(window, |this, window, cx| {
+            if window.is_window_active() {
+                this.load(cx);
+            }
+        })
+        .detach();
         this.load(cx);
         this
     }
 
     /// Refreshes in the background, so that a slow Source does not freeze the window.
+    /// Does nothing while a refresh is already under way.
     fn load(&mut self, cx: &mut Context<Self>) {
+        if self.loading {
+            return;
+        }
         self.loading = true;
+        cx.notify();
         let (previous, source) = (self.state.clone(), self.source.clone());
         let work = cx.background_spawn(async move { refresh::refresh(previous, &source) });
         cx.spawn(async move |this, cx| {
@@ -108,6 +119,13 @@ impl Taskfactory {
 impl Render for Taskfactory {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let empty = self.state.tasks.is_empty();
+        let error = self.state.error.as_ref().map(|error| {
+            let read_at = self.state.refreshed_at.map_or_else(
+                || "없음".into(),
+                |at| at.format("%Y-%m-%d %H:%M:%S").to_string(),
+            );
+            format!("{error}\n마지막 갱신: {read_at}")
+        });
         let notice = if self.loading {
             Some("불러오는 중…")
         } else if empty && self.state.error.is_none() {
@@ -121,7 +139,7 @@ impl Render for Taskfactory {
             .gap_2()
             .bg(cx.theme().background)
             .text_color(cx.theme().foreground)
-            .children(self.state.error.clone())
+            .children(error)
             .children(notice)
             .when(!empty, |view| {
                 view.child(div().flex_1().min_h_0().child(DataTable::new(&self.table)))
@@ -139,11 +157,23 @@ fn main() {
             } else {
                 "ctrl-q"
             };
-            cx.bind_keys([KeyBinding::new(quit, Quit, None)]);
+            let refresh = if cfg!(target_os = "macos") {
+                "cmd-r"
+            } else {
+                "ctrl-r"
+            };
+            cx.bind_keys([
+                KeyBinding::new(quit, Quit, None),
+                KeyBinding::new(refresh, Refresh, None),
+            ]);
             cx.on_action(|_: &Quit, cx| cx.quit());
             cx.set_quit_mode(QuitMode::LastWindowClosed);
             gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
-                cx.new(|cx| Taskfactory::new(window, cx))
+                let view = cx.new(|cx| Taskfactory::new(window, cx));
+                // Global, so that the key works wherever the focus is, or with none.
+                let target = view.clone();
+                cx.on_action(move |_: &Refresh, cx| target.update(cx, Taskfactory::load));
+                view
             })
             .detach_and_log_err(cx);
             cx.activate(true);
