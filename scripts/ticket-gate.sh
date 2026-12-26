@@ -34,6 +34,22 @@ edit) # PreToolUse hook: exit 2 refuses the edit
   fi
   ;;
 
+stop) # Stop hook: ask once to close a ticket whose work is committed
+  [[ $(jq -r .stop_hook_active) == true ]] && exit 0
+  [[ -z $(git status --porcelain) ]] || exit 0
+  committed=$(git log -20 --format='%(trailers:key=Ticket,valueonly)')
+  open=$(tickets +ACTIVE | jq -r '.[] | .uuid[0:8] + "  " + .description' |
+    while read -r id title; do
+      if grep -q "^$id" <<<"$committed"; then echo "$id  $title"; fi
+    done)
+  [[ -n $open ]] || exit 0
+  jq -n --arg open "$open" '{decision: "block", reason:
+    ("These tickets are committed but still started:\n" + $open +
+     "\nIf this session finished one, annotate the outcome and run: task rc.confirmation=off <uuid> done" +
+     "\nIf only a human check is left: task rc.confirmation=off <uuid> stop, then modify +ready-for-human -ready-for-agent" +
+     "\nIf work remains, or another session owns it, leave it started and say so.")}'
+  ;;
+
 commit-msg) # git hook: the commit names a started ticket
   git rev-parse -q --verify MERGE_HEAD >/dev/null && exit 0
   id=$(git interpret-trailers --parse "$2" | sed -n 's/^Ticket: *//p' | head -1)
@@ -57,7 +73,7 @@ history) # CI: every commit since the baseline names a ticket
   ;;
 
 *)
-  echo 'usage: ticket-gate.sh list | edit | commit-msg <file> | history [<range>]' >&2
+  echo 'usage: ticket-gate.sh list | edit | stop | commit-msg <file> | history [<range>]' >&2
   exit 64
   ;;
 esac

@@ -25,7 +25,7 @@ Issues and specs for this repo live as Taskwarrior tasks. Use the `task` CLI for
 - **Comment**: `task rc.confirmation=off <uuid> annotate -- "<text>"`.
 - **Replace the body**: `task rc.confirmation=off <uuid> denotate "<first line of the body>"`, then annotate with the new body.
 - **Labels**: labels are tags. `task rc.confirmation=off <uuid> modify +<label> -<label>`.
-- **Close**: comment with the outcome, then `task rc.confirmation=off <uuid> done`. Close the spec once all its tickets are completed.
+- **Close**: as soon as the work is committed, comment with the outcome, then `task rc.confirmation=off <uuid> done`. If only a human check is left, `stop` it and swap `+ready-for-human -ready-for-agent` instead. Close the spec once all its tickets are completed.
 
 ## Triage labels
 
