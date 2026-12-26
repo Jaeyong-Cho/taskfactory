@@ -26,8 +26,9 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - if: runner.os == 'macOS'
         run: brew install task # the tests run the real `task`
-      - run: cargo test --locked
-      - run: cargo build --release --locked
+      # One compile: this also builds the app uploaded below. A separate
+      # `cargo build` would compile GPUI again without the dev-dependency features.
+      - run: cargo test --release --locked
       - if: runner.os == 'Windows'
         uses: actions/upload-artifact@v7
         with:
