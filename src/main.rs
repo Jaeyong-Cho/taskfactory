@@ -26,7 +26,7 @@ use taskfactory::refresh::{self, Config, ErrorKind, State};
 use taskfactory::stats::Period;
 use taskfactory::trail::Trail;
 
-actions!(taskfactory, [Quit, Refresh]);
+actions!(taskfactory, [Quit, Refresh, Back]);
 
 /// At first. Fits a laptop screen, and the column widths are chosen to fit in it beside the
 /// side and detail panels.
@@ -286,9 +286,19 @@ impl Taskfactory {
         self.open(to, window, cx);
     }
 
-    /// Opens the Task that the selected dependency was opened from.
+    /// The Task that the selected dependency was opened from, while it is still listed.
+    fn previous(&self, cx: &App) -> Option<&refresh::Task> {
+        let table = self.table.read(cx);
+        let selected = table.delegate().tasks.get(table.selected_row()?)?;
+        let uuid = self.trail.previous(&selected.uuid)?;
+        self.state.tasks.iter().find(|task| task.uuid == uuid)
+    }
+
+    /// Opens the `previous` Task, if there is one.
     fn back(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(uuid) = self.trail.back() {
+        if self.previous(cx).is_some()
+            && let Some(uuid) = self.trail.back()
+        {
             self.open(&uuid, window, cx);
         }
     }
@@ -442,7 +452,7 @@ impl Render for Taskfactory {
             detail::panel(
                 selected,
                 &self.state.tasks,
-                &self.trail,
+                self.previous(cx),
                 self.detail_width,
                 Local::now(),
                 cx,
@@ -475,6 +485,10 @@ impl Render for Taskfactory {
                     cx.notify();
                 },
             ))
+            .on_mouse_down(
+                MouseButton::Navigate(NavigationDirection::Back),
+                cx.listener(|this, _, window, cx| this.back(window, cx)),
+            )
             .children(side)
             .child(main)
             .children(detail)
@@ -497,9 +511,15 @@ fn main() {
             } else {
                 "ctrl-r"
             };
+            let back = if cfg!(target_os = "macos") {
+                "cmd-["
+            } else {
+                "alt-left"
+            };
             cx.bind_keys([
                 KeyBinding::new(quit, Quit, None),
                 KeyBinding::new(refresh, Refresh, None),
+                KeyBinding::new(back, Back, None),
             ]);
             cx.on_action(|_: &Quit, cx| cx.quit());
             cx.set_quit_mode(QuitMode::LastWindowClosed);
@@ -509,9 +529,19 @@ fn main() {
             };
             gpui_kit::open_window(options, cx, |window, cx| {
                 let view = cx.new(|cx| Taskfactory::new(window, cx));
-                // Global, so that the key works wherever the focus is, or with none.
+                // Global, so that the keys work wherever the focus is, or with none.
                 let target = view.clone();
                 cx.on_action(move |_: &Refresh, cx| target.update(cx, Taskfactory::load));
+                let (target, window) = (view.clone(), window.window_handle());
+                cx.on_action(move |_: &Back, cx| {
+                    let target = target.clone();
+                    // The window is in use until the key has been handled.
+                    cx.defer(move |cx| {
+                        let _ = window.update(cx, |_, window, cx| {
+                            target.update(cx, |this, cx| this.back(window, cx))
+                        });
+                    });
+                });
                 view
             })
             .detach_and_log_err(cx);

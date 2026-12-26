@@ -1,6 +1,6 @@
 //! The panel that shows everything about the selected Task.
 
-use crate::{Taskfactory, sidebar};
+use crate::{Back, Taskfactory, sidebar};
 use chrono::{DateTime, Local};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
@@ -18,7 +18,6 @@ use gpui_kit::component::{
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use taskfactory::refresh::{Annotation, Dependency, Task};
-use taskfactory::trail::Trail;
 
 const MIN_WIDTH: f32 = 280.;
 const MAX_WIDTH: f32 = 800.;
@@ -32,7 +31,7 @@ pub fn dragged_width(x: Pixels, window: Pixels) -> Pixels {
 pub fn panel(
     task: Option<&Task>,
     tasks: &[Task],
-    trail: &Trail,
+    previous: Option<&Task>,
     width: Pixels,
     now: DateTime<Local>,
     cx: &Context<Taskfactory>,
@@ -49,7 +48,7 @@ pub fn panel(
             .child(Icon::new(IconName::PanelRight).size_8())
             .child("Task를 선택하면 상세 정보가 여기에 표시됩니다."),
         Some(task) => content
-            .children(back(&task.uuid, tasks, trail, cx))
+            .children(previous.map(|previous| back(previous, cx)))
             .child(
                 div()
                     .text_lg()
@@ -168,26 +167,19 @@ fn attributes(task: &Task, now: DateTime<Local>, cx: &App) -> impl IntoElement {
         }))
 }
 
-/// The way back to the Task that `uuid` was opened from, while that Task is among `tasks`.
-fn back(
-    uuid: &str,
-    tasks: &[Task],
-    trail: &Trail,
-    cx: &Context<Taskfactory>,
-) -> Option<impl IntoElement> {
-    let previous = trail.previous(uuid)?;
-    let task = tasks.iter().find(|task| task.uuid == previous)?;
+/// The way back to the `previous` Task.
+fn back(previous: &Task, cx: &Context<Taskfactory>) -> impl IntoElement {
     let button = Button::new("back")
         .ghost()
         .small()
         .icon(IconName::ArrowLeft)
-        .label(task.description.clone())
-        .tooltip("뒤로")
+        .label(previous.description.clone())
+        .tooltip_with_action("뒤로", &Back, None)
         // A long description is cut short instead of widening the panel.
         .flex_shrink(1.)
         .min_w_0()
         .on_click(cx.listener(|this, _, window, cx| this.back(window, cx)));
-    Some(h_flex().child(button))
+    h_flex().child(button)
 }
 
 /// A dependency of the Task `from`, which opens its Task when that Task is among `tasks`.
