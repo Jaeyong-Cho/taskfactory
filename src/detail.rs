@@ -4,7 +4,7 @@ use crate::{Taskfactory, sidebar};
 use chrono::{DateTime, Local};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
-    ActiveTheme as _, Icon, Sizable as _, StyledExt as _,
+    ActiveTheme as _, Icon, Sizable as _, StyledExt as _, TitleBar,
     clipboard::Clipboard,
     description_list::{DescriptionItem, DescriptionList},
     h_flex,
@@ -69,14 +69,23 @@ pub fn panel(
                 )
             })),
     };
-    div()
+    v_flex()
         .relative()
         .w(width)
         .flex_shrink_0()
         .h_full()
         .border_l_1()
         .border_color(cx.theme().border)
-        .child(content.overflow_y_scrollbar().id(id))
+        // The window's right edge, where the toolbar's own buttons would sit mid-window.
+        .when(!cfg!(target_os = "macos"), |panel| {
+            panel.child(TitleBar::new())
+        })
+        .child(
+            div()
+                .flex_1()
+                .min_h_0()
+                .child(content.overflow_y_scrollbar().id(id)),
+        )
         .child(
             resize_handle("detail-edge", Axis::Horizontal)
                 .inside(HandleEdge::Leading)

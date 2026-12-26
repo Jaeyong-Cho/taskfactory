@@ -148,6 +148,8 @@ pub fn panel(
         .h_full()
         .overflow_y_scroll()
         .p_1()
+        // Clears the traffic lights, which sit over the panel's top corner.
+        .when(cfg!(target_os = "macos"), |list| list.pt(px(34.)))
         .gap_px()
         .bg(cx.theme().sidebar)
         .border_r_1()
