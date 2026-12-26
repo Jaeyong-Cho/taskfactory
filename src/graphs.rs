@@ -20,6 +20,8 @@ fn chart(
         .child(
             div().h(px(200.)).child(
                 BarChart::new(weeks.to_vec())
+                    // The three charts share this construction site, so they would share one hover state.
+                    .id(title.to_owned())
                     .band(|w| w.start.format("%m/%d").to_string())
                     .value(value)
                     .fill({
