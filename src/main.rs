@@ -330,8 +330,11 @@ impl Render for Taskfactory {
         let completed = self.state.tasks.iter().filter(|t| t.completed()).count();
         let hiding = self.filter.hide_completed;
         // The icon shows what the table does now; the tooltip says what a click does.
-        // Also the window's title bar, so it holds the traffic lights and the Windows buttons.
+        // Also the window's title bar. The detail panel, when shown, ends the window and holds
+        // the Windows buttons, and the side panel holds the traffic lights.
         let toolbar = TitleBar::new()
+            .window_controls(empty)
+            .pl_2()
             .child(
                 Button::new("completed")
                     .ghost()
@@ -373,7 +376,7 @@ impl Render for Taskfactory {
         let weeks = self
             .show_stats
             .then(|| taskfactory::stats::weekly(&self.state.tasks, Local::now(), graphs::WEEKS));
-        let main = v_flex().flex_1().min_w_0().child(
+        let main = v_flex().flex_1().min_w_0().child(toolbar).child(
             v_flex()
                 .flex_1()
                 .min_h_0()
@@ -418,10 +421,11 @@ impl Render for Taskfactory {
             };
             sidebar::panel(self.state.tasks.len() - hidden, self.side_width, self, cx)
         });
-        let panels = h_flex()
-            .flex_1()
-            .min_h_0()
+        h_flex()
+            .size_full()
             .items_stretch()
+            .bg(cx.theme().background)
+            .text_color(cx.theme().foreground)
             .on_drag_move(cx.listener(
                 |this, e: &DragMoveEvent<sidebar::ResizeDrag>, window, cx| {
                     let x = e.event.position.x;
@@ -437,13 +441,7 @@ impl Render for Taskfactory {
             ))
             .children(side)
             .child(main)
-            .children(detail);
-        v_flex()
-            .size_full()
-            .bg(cx.theme().background)
-            .text_color(cx.theme().foreground)
-            .child(toolbar)
-            .child(panels)
+            .children(detail)
     }
 }
 
