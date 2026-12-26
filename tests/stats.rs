@@ -1,7 +1,7 @@
 use chrono::{Duration, Local, NaiveDate, NaiveDateTime, TimeZone as _, Utc};
 use serde_json::json;
 use taskfactory::refresh::Task;
-use taskfactory::stats::{Period, bucketed, format_duration};
+use taskfactory::stats::{Bucket, Period, bucketed};
 
 /// Times are UTC strings as Taskwarrior exports them; the test zone makes no difference at noon.
 fn task(status: &str, entry: &str, end: Option<&str>) -> Task {
@@ -30,7 +30,7 @@ fn midnight(y: i32, m: u32, d: u32) -> NaiveDateTime {
 }
 
 #[test]
-fn counts_created_and_completed_per_week_and_averages_the_time_taken() {
+fn averages_the_time_taken_by_the_tasks_completed_per_week() {
     // Wednesday 2026-12-23; its week starts Monday the 21st.
     let now = Local.with_ymd_and_hms(2026, 12, 23, 12, 0, 0).unwrap();
     let tasks = [
@@ -44,10 +44,8 @@ fn counts_created_and_completed_per_week_and_averages_the_time_taken() {
     assert_eq!(weeks.len(), 12);
     let weeks = &weeks[10..];
     assert_eq!(weeks[0].start, midnight(2026, 12, 14));
-    assert_eq!((weeks[0].created, weeks[0].completed), (1, 0));
     assert_eq!(weeks[0].average, None);
     assert_eq!(weeks[1].start, midnight(2026, 12, 21));
-    assert_eq!((weeks[1].created, weeks[1].completed), (2, 2));
     assert_eq!(weeks[1].average, Some(Duration::days(3)));
 }
 
@@ -83,21 +81,13 @@ fn counts_a_month_and_a_year_across_their_boundaries() {
     ];
     let months = bucketed(&tasks, now, Period::Month);
     assert_eq!(months[0].start, midnight(2026, 1, 1));
-    assert_eq!((months[11].created, months[11].completed), (1, 0));
+    let standing = |b: &Bucket| (b.total_completed, b.in_progress, b.waiting);
+    assert_eq!(standing(&months[10]), (1, 0, 0));
+    assert_eq!(standing(&months[11]), (1, 0, 1));
     let years = bucketed(&tasks, now, Period::Year);
-    assert_eq!((years[3].created, years[3].completed), (1, 1));
-    assert_eq!((years[4].created, years[4].completed), (1, 0));
-}
-
-#[test]
-fn formats_a_duration_as_whole_days_hours_and_minutes() {
-    assert_eq!(format_duration(Duration::minutes(90)), "1시간 30분");
-    assert_eq!(
-        format_duration(Duration::minutes(26 * 60 + 5)),
-        "1일 2시간 5분"
-    );
-    assert_eq!(format_duration(Duration::days(3)), "3일");
-    assert_eq!(format_duration(Duration::seconds(20)), "0분");
+    assert_eq!(standing(&years[2]), (0, 0, 0));
+    assert_eq!(standing(&years[3]), (1, 0, 0));
+    assert_eq!(standing(&years[4]), (1, 0, 1));
 }
 
 #[test]
@@ -152,10 +142,6 @@ fn counts_the_last_24_clock_hours_across_midnight() {
     assert_eq!(hours.len(), 24);
     assert_eq!(hours[0].start, midnight(2026, 12, 22) + Duration::hours(3));
     assert_eq!(hours[23].start, midnight(2026, 12, 23) + Duration::hours(2));
-    let counts = |hour: usize| (hours[hour].created, hours[hour].completed);
-    assert_eq!(counts(20), (3, 0));
-    assert_eq!(counts(21), (1, 0));
-    assert_eq!(counts(22), (0, 2));
     assert_eq!(hours[22].average, Some(Duration::hours(2)));
     let standing = |hour: usize| {
         let b = &hours[hour];
