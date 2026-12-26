@@ -1,8 +1,8 @@
 //! Turns the text of an annotation into Markdown that shows its images. Independent of GPUI.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
-use url::Url;
+use percent_encoding::percent_decode_str;
 
 const IMAGE_EXTENSIONS: [&str; 9] = [
     "png", "jpg", "jpeg", "gif", "webp", "bmp", "tif", "tiff", "svg",
@@ -38,21 +38,18 @@ pub fn markdown(text: &str) -> String {
     lines.join("  \n")
 }
 
-/// The file that a link or an image points to, unless it points to the web.
-pub fn local_path(target: &str, home: Option<&Path>) -> Option<PathBuf> {
-    if let Some(rest) = target.strip_prefix("~/") {
-        return Some(home?.join(rest));
-    }
-    if target.starts_with("file://") {
-        return Url::parse(target).ok()?.to_file_path().ok();
-    }
-    Path::new(target).is_absolute().then(|| target.into())
+/// The path, on the Source's computer, of the file that a link or an image points to. `None` if
+/// it points to the web. Starts with `/` or `~/`.
+pub fn file_path(target: &str) -> Option<String> {
+    let path = match target.strip_prefix("file://") {
+        Some(rest) => percent_decode_str(rest).decode_utf8().ok()?.into_owned(),
+        None => target.to_owned(),
+    };
+    (path.starts_with('/') || path.starts_with("~/")).then_some(path)
 }
 
 fn is_image_path(line: &str) -> bool {
-    ["/", "~/", "file://"]
-        .iter()
-        .any(|start| line.starts_with(start))
+    file_path(line).is_some()
         && Path::new(line)
             .extension()
             .and_then(|extension| extension.to_str())

@@ -1,6 +1,4 @@
-use std::path::{Path, PathBuf};
-
-use taskfactory::annotation::{local_path, markdown};
+use taskfactory::annotation::{file_path, markdown};
 
 #[test]
 fn a_line_that_is_the_path_of_an_image_becomes_an_image_that_opens() {
@@ -44,19 +42,16 @@ fn code_is_left_as_written() {
 }
 
 #[test]
-fn only_files_have_a_local_path() {
-    let home = Some(Path::new("/home/me"));
-    let path = |target| local_path(target, home);
-    assert_eq!(path("~/a b.png"), Some(PathBuf::from("/home/me/a b.png")));
-    assert_eq!(path("https://example.com/a.png"), None);
-    assert_eq!(path("a.png"), None);
-    assert_eq!(local_path("~/a.png", None), None);
-}
-
-#[cfg(unix)]
-#[test]
-fn an_absolute_path_and_a_file_url_have_a_local_path() {
-    let shot = Some(PathBuf::from("/tmp/a b.png"));
-    assert_eq!(local_path("/tmp/a b.png", None), shot);
-    assert_eq!(local_path("file:///tmp/a%20b.png", None), shot);
+fn only_files_have_a_path() {
+    assert_eq!(file_path("~/a b.png").as_deref(), Some("~/a b.png"));
+    assert_eq!(
+        file_path("/tmp/a%20b.png").as_deref(),
+        Some("/tmp/a%20b.png")
+    );
+    assert_eq!(
+        file_path("file:///tmp/a%20b.png").as_deref(),
+        Some("/tmp/a b.png")
+    );
+    assert_eq!(file_path("https://example.com/a.png"), None);
+    assert_eq!(file_path("a.png"), None);
 }

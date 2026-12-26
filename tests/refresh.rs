@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 use chrono::Local;
 use serde_json::Value;
 use taskfactory::refresh::{
-    Config, ErrorKind, PAGE_SIZE, State, Summary, Task, find, page, refresh,
+    Config, ErrorKind, PAGE_SIZE, State, Summary, Task, file, find, page, refresh,
 };
 use tempfile::TempDir;
 
@@ -46,6 +46,7 @@ impl Fixture {
             local_task: Some(script.clone()),
             home: None,
             ssh: "ssh".into(),
+            copies: root.join("copies"),
             timeout: Duration::from_secs(20),
         };
         Self {
@@ -1058,4 +1059,65 @@ fn says_that_the_attached_machine_is_gone_from_the_file() {
     let error = state.error.unwrap();
     assert_eq!(error.kind, ErrorKind::BadConfig);
     assert!(error.to_string().contains("second"), "{error}");
+}
+
+#[test]
+fn copies_a_file_from_the_ssh_host() {
+    let mut fixture = Fixture::new();
+    fixture.over_ssh("host");
+    // The host has a home directory of its own.
+    let home = fixture.dir.path().join("remote home");
+    fs::create_dir(&home).unwrap();
+    fixture.stand_in_for_ssh(&format!(
+        "while [ \"$1\" != -- ]; do shift; done\nshift 2\nHOME='{}' exec sh -c \"$*\"",
+        home.display()
+    ));
+    let name = "it's $HOME (1) 스크린샷.png";
+    let bytes = [0x89, b'P', 0, 0xff, b'\n'];
+    fs::write(home.join(name), bytes).unwrap();
+
+    for path in [
+        format!("~/{name}"),
+        home.join(name).to_str().unwrap().to_owned(),
+    ] {
+        let copy = file(&fixture.config, &path).unwrap();
+
+        assert!(copy.starts_with(&fixture.config.copies), "{copy:?}");
+        assert_eq!(copy.file_name().unwrap(), name);
+        assert_eq!(fs::read(&copy).unwrap(), bytes);
+    }
+
+    // A changed file is read anew.
+    fs::write(home.join(name), "new").unwrap();
+    let copy = file(&fixture.config, &format!("~/{name}")).unwrap();
+    assert_eq!(fs::read(copy).unwrap(), b"new");
+}
+
+#[test]
+fn reads_a_file_of_this_computer_in_place() {
+    let mut fixture = Fixture::new();
+    fixture.config.home = Some(fixture.dir.path().into());
+    let path = fixture.dir.path().join("a.png");
+    fs::write(&path, "").unwrap();
+
+    assert_eq!(file(&fixture.config, "~/a.png").unwrap(), path);
+    assert_eq!(file(&fixture.config, path.to_str().unwrap()).unwrap(), path);
+}
+
+#[test]
+fn says_which_file_could_not_be_read_and_why() {
+    let mut fixture = Fixture::new();
+    let error = file(&fixture.config, "/no/such.png").unwrap_err();
+    assert_eq!(error.kind, ErrorKind::File);
+
+    fixture.over_ssh("my-alias");
+    let error = file(&fixture.config, "/no/such.png").unwrap_err();
+    assert_eq!(error.kind, ErrorKind::File);
+    let message = error.to_string();
+    assert!(message.contains("my-alias: /no/such.png"), "{message}");
+    assert!(message.contains("No such file"), "{message}");
+
+    fixture.stand_in_for_ssh("echo 'Host key verification failed.' >&2; exit 255");
+    let error = file(&fixture.config, "/no/such.png").unwrap_err();
+    assert_eq!(error.kind, ErrorKind::HostKey);
 }
