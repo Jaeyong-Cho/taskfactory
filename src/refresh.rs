@@ -1,6 +1,8 @@
 //! Reads the Tasks of a Source. Independent of GPUI.
 
 use std::collections::{HashMap, HashSet};
+use std::fmt;
+use std::io;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 
@@ -27,7 +29,45 @@ pub struct State {
     /// The name of the active Context, which narrows `tasks`.
     pub context: Option<String>,
     /// Why the last refresh failed. `tasks` then still holds what was read before.
-    pub error: Option<String>,
+    pub error: Option<Error>,
+    /// When `tasks` was read. `None` until a refresh succeeds.
+    pub refreshed_at: Option<DateTime<Local>>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Error {
+    pub kind: ErrorKind,
+    /// The program that was run and what it or the system said.
+    detail: String,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ErrorKind {
+    TaskNotFound,
+    NoTaskrc,
+    BadOutput,
+    Other,
+}
+
+impl Error {
+    fn new(kind: ErrorKind, source: &Source, said: &dyn fmt::Display) -> Self {
+        let detail = format!("{}: {said}", source.task.display());
+        Self { kind, detail }
+    }
+}
+
+impl fmt::Display for Error {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        let summary = match self.kind {
+            ErrorKind::TaskNotFound => "`task` 프로그램을 찾을 수 없습니다.",
+            ErrorKind::NoTaskrc => {
+                "`.taskrc` 파일이 없습니다. 터미널에서 `task`를 한 번 실행해 만드세요."
+            }
+            ErrorKind::BadOutput => "`task`의 출력을 읽을 수 없습니다.",
+            ErrorKind::Other => "`task` 실행에 실패했습니다.",
+        };
+        write!(f, "{summary}\n{}", self.detail)
+    }
 }
 
 #[derive(Clone, Deserialize)]
@@ -80,6 +120,7 @@ pub fn refresh(previous: State, source: &Source) -> State {
             tasks,
             context,
             error: None,
+            refreshed_at: Some(Local::now()),
         },
         Err(error) => State {
             error: Some(error),
@@ -88,7 +129,7 @@ pub fn refresh(previous: State, source: &Source) -> State {
     }
 }
 
-fn read(source: &Source) -> Result<(Vec<Task>, Option<String>), String> {
+fn read(source: &Source) -> Result<(Vec<Task>, Option<String>), Error> {
     let (context, filter) = active_context(source)?;
     let mut args = vec!["limit:0", "export", "next"];
     if let Some(filter) = &filter {
@@ -101,7 +142,7 @@ fn read(source: &Source) -> Result<(Vec<Task>, Option<String>), String> {
 
 /// The name of the active Context and the filter it puts on the `next` report. `export`
 /// ignores the Context, so the filter has to be passed to it.
-fn active_context(source: &Source) -> Result<(Option<String>, Option<String>), String> {
+fn active_context(source: &Source) -> Result<(Option<String>, Option<String>), Error> {
     let output = run(source, &["_show"])?;
     let text = String::from_utf8_lossy(&output);
     let config: HashMap<&str, &str> = text.lines().filter_map(|l| l.split_once('=')).collect();
@@ -118,7 +159,7 @@ fn active_context(source: &Source) -> Result<(Option<String>, Option<String>), S
     Ok((Some(name.to_string()), filter))
 }
 
-fn mark_blocked(source: &Source, tasks: &mut [Task]) -> Result<(), String> {
+fn mark_blocked(source: &Source, tasks: &mut [Task]) -> Result<(), Error> {
     // A dependency can be left out of the list, for example because it is waiting.
     let listed: HashSet<&str> = tasks.iter().map(|task| task.uuid.as_str()).collect();
     let mut unlisted: Vec<&str> = tasks
@@ -149,25 +190,36 @@ fn mark_blocked(source: &Source, tasks: &mut [Task]) -> Result<(), String> {
     Ok(())
 }
 
-fn export(source: &Source, args: &[&str]) -> Result<Vec<Task>, String> {
+fn export(source: &Source, args: &[&str]) -> Result<Vec<Task>, Error> {
     let output = run(source, args)?;
-    serde_json::from_slice(&output).map_err(|error| format!("{}: {error}", source.task.display()))
+    serde_json::from_slice(&output)
+        .map_err(|error| Error::new(ErrorKind::BadOutput, source, &error))
 }
 
 /// Runs `task` without letting it change anything and returns what it printed.
-fn run(source: &Source, args: &[&str]) -> Result<Vec<u8>, String> {
-    let program = source.task.display();
+fn run(source: &Source, args: &[&str]) -> Result<Vec<u8>, Error> {
     let mut command = Command::new(&source.task);
     command.args(READ_ONLY).args(args).stdin(Stdio::null());
     // The GUI has no console, so Windows would open one for the child.
     #[cfg(windows)]
     std::os::windows::process::CommandExt::creation_flags(&mut command, CREATE_NO_WINDOW);
-    let output = command
-        .output()
-        .map_err(|error| format!("{program}: {error}"))?;
+    let output = command.output().map_err(|error| {
+        let kind = match error.kind() {
+            io::ErrorKind::NotFound => ErrorKind::TaskNotFound,
+            _ => ErrorKind::Other,
+        };
+        Error::new(kind, source, &error)
+    })?;
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr);
-        return Err(format!("{program}: {}\n{}", output.status, stderr.trim()));
+        // What Taskwarrior 3 says before it gives up for lack of a `.taskrc`.
+        let kind = if stderr.contains("Cannot proceed without rc file") {
+            ErrorKind::NoTaskrc
+        } else {
+            ErrorKind::Other
+        };
+        let said = format!("{}\n{}", output.status, stderr.trim());
+        return Err(Error::new(kind, source, &said));
     }
     Ok(output.stdout)
 }
