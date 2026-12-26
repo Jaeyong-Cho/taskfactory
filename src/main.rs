@@ -8,16 +8,16 @@ mod theme;
 use std::collections::HashSet;
 use std::time::Duration;
 
+use chrono::{DateTime, Local};
+use gpui_kit::assets::IconName;
 use gpui_kit::component::{
-    ActiveTheme as _, SelectionKey, Sizable as _,
-    Disableable as _, Selectable as _,
+    ActiveTheme as _, Disableable as _, Selectable as _, SelectionKey, Sizable as _,
     button::{Button, ButtonVariants as _},
     h_flex,
     table::{Column, DataTable, TableDelegate, TableEvent, TableState},
     v_flex,
 };
 use gpui_kit::prelude::FluentBuilder as _;
-use gpui_kit::assets::IconName;
 use gpui_kit::*;
 use taskfactory::filter::Filter;
 use taskfactory::refresh::{self, Config, ErrorKind, State};
@@ -33,47 +33,57 @@ struct TableColumn {
     name: &'static str,
     /// Until the user resizes it.
     width: f32,
-    cell: fn(&refresh::Task) -> AnyElement,
+    cell: fn(&refresh::Task, DateTime<Local>) -> AnyElement,
 }
 
-const COLUMNS: [TableColumn; 7] = [
+const COLUMNS: [TableColumn; 8] = [
     TableColumn {
         key: "state",
         name: "상태",
         width: 50.,
-        cell: |task| theme::state_dot(task).into_any_element(),
+        cell: |task, _| theme::state_dot(task).into_any_element(),
     },
     TableColumn {
         key: "description",
         name: "설명",
         width: 240.,
-        cell: |task| task.description.clone().into_any_element(),
+        cell: |task, _| task.description.clone().into_any_element(),
     },
     TableColumn {
         key: "project",
         name: "프로젝트",
         width: 105.,
-        cell: |task| task.project.clone().into_any_element(),
+        cell: |task, _| task.project.clone().into_any_element(),
     },
     TableColumn {
         key: "tags",
         name: "태그",
         width: 105.,
-        cell: |task| task.tags.join(", ").into_any_element(),
+        cell: |task, _| task.tags.join(", ").into_any_element(),
     },
     TableColumn {
         key: "priority",
         name: "우선순위",
         width: 70.,
-        cell: |task| task.priority.clone().into_any_element(),
+        cell: |task, _| task.priority.clone().into_any_element(),
     },
     TableColumn {
         key: "due",
         name: "마감",
         width: 140.,
-        cell: |task| {
+        cell: |task, _| {
             task.due
                 .map_or_else(String::new, detail::date_time)
+                .into_any_element()
+        },
+    },
+    TableColumn {
+        key: "elapsed",
+        name: "소요",
+        width: 90.,
+        cell: |task, now| {
+            task.elapsed(now)
+                .map_or_else(String::new, detail::duration)
                 .into_any_element()
         },
     },
@@ -81,7 +91,7 @@ const COLUMNS: [TableColumn; 7] = [
         key: "urgency",
         name: "Urgency",
         width: 70.,
-        cell: |task| format!("{:.1}", task.urgency).into_any_element(),
+        cell: |task, _| format!("{:.1}", task.urgency).into_any_element(),
     },
 ];
 
@@ -128,7 +138,7 @@ impl TableDelegate for TaskRows {
         _: &mut Window,
         _: &mut Context<TableState<Self>>,
     ) -> impl IntoElement {
-        (COLUMNS[col].cell)(&self.tasks[row])
+        (COLUMNS[col].cell)(&self.tasks[row], Local::now())
     }
 }
 
@@ -181,6 +191,18 @@ impl Taskfactory {
         })
         .detach();
         this.load(cx);
+        // Active Tasks' elapsed time moves on between refreshes.
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor()
+                    .timer(Duration::from_secs(30))
+                    .await;
+                if this.update(cx, |_, cx| cx.notify()).is_err() {
+                    break;
+                }
+            }
+        })
+        .detach();
         this
     }
 
@@ -272,7 +294,11 @@ impl Render for Taskfactory {
                 Button::new("completed")
                     .ghost()
                     .small()
-                    .icon(if hiding { IconName::EyeOff } else { IconName::Eye })
+                    .icon(if hiding {
+                        IconName::EyeOff
+                    } else {
+                        IconName::Eye
+                    })
                     .selected(hiding)
                     .disabled(completed == 0)
                     .tooltip(format!(
@@ -284,40 +310,36 @@ impl Render for Taskfactory {
                         this.show_rows(cx);
                     })),
             );
-        let main = v_flex()
-            .flex_1()
-            .min_w_0()
-            .child(toolbar)
-            .child(
-                v_flex()
-                    .flex_1()
-                    .min_h_0()
-                    .p_2()
-                    .gap_2()
-                    .children(
-                        self.state
-                            .context
-                            .as_ref()
-                            .map(|name| format!("Context: {name}")),
+        let main = v_flex().flex_1().min_w_0().child(toolbar).child(
+            v_flex()
+                .flex_1()
+                .min_h_0()
+                .p_2()
+                .gap_2()
+                .children(
+                    self.state
+                        .context
+                        .as_ref()
+                        .map(|name| format!("Context: {name}")),
+                )
+                .children(error)
+                .children(notice)
+                .when(!empty, |view| {
+                    view.child(
+                        h_flex()
+                            .flex_1()
+                            .min_h_0()
+                            .items_stretch()
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .child(DataTable::new(&self.table).stripe(true)),
+                            )
+                            .child(detail::panel(selected, cx)),
                     )
-                    .children(error)
-                    .children(notice)
-                    .when(!empty, |view| {
-                        view.child(
-                            h_flex()
-                                .flex_1()
-                                .min_h_0()
-                                .items_stretch()
-                                .child(
-                                    div()
-                                        .flex_1()
-                                        .min_w_0()
-                                        .child(DataTable::new(&self.table).stripe(true)),
-                                )
-                                .child(detail::panel(selected, cx)),
-                        )
-                    }),
-            );
+                }),
+        );
         // Stays when the `Filter` leaves no rows, being the way back.
         let side = self.state.refreshed_at.map(|_| {
             let hidden = if self.filter.hide_completed {

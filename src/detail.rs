@@ -14,7 +14,7 @@ use gpui_kit::component::{
 use gpui_kit::*;
 use taskfactory::refresh::{Annotation, Dependency, Task};
 
-pub fn panel(task: Option<&Task>, cx: &App) -> impl IntoElement {
+pub fn panel(task: Option<&Task>, now: DateTime<Local>, cx: &App) -> impl IntoElement {
     let content = v_flex().size_full().gap_4().px_3().text_sm();
     // Each Task scrolls from its own top.
     let id = SharedString::from(task.map_or("detail", |task| &task.uuid).to_owned());
@@ -27,7 +27,7 @@ pub fn panel(task: Option<&Task>, cx: &App) -> impl IntoElement {
                     .font_semibold()
                     .child(task.description.clone()),
             )
-            .child(attributes(task, cx))
+            .child(attributes(task, now, cx))
             .children((!task.dependencies.is_empty()).then(|| {
                 section("의존하는 Task", cx).children(task.dependencies.iter().map(dependency))
             }))
@@ -60,7 +60,7 @@ fn section(name: &'static str, cx: &App) -> Div {
 }
 
 /// The attributes the Task has, as a column of names and a column of values.
-fn attributes(task: &Task, cx: &App) -> impl IntoElement {
+fn attributes(task: &Task, now: DateTime<Local>, cx: &App) -> impl IntoElement {
     let text = |value: &str| (!value.is_empty()).then(|| value.to_owned().into_any_element());
     let date = |at: Option<DateTime<Local>>| at.map(|at| date_time(at).into_any_element());
     let tags = (!task.tags.is_empty()).then(|| {
@@ -97,6 +97,15 @@ fn attributes(task: &Task, cx: &App) -> impl IntoElement {
         ("생성", date(task.entry)),
         ("수정", date(task.modified)),
         ("완료", date(task.end)),
+        (
+            if task.completed() {
+                "소요 시간"
+            } else {
+                "경과 시간"
+            },
+            task.elapsed(now)
+                .map(|elapsed| duration(elapsed).into_any_element()),
+        ),
         ("UUID", Some(uuid)),
     ];
     DescriptionList::horizontal()
@@ -153,4 +162,19 @@ fn annotation(uuid: &str, index: usize, annotation: &Annotation, cx: &App) -> im
 /// A date and time as the screen shows it.
 pub fn date_time(at: DateTime<Local>) -> String {
     at.format("%Y-%m-%d %H:%M").to_string()
+}
+
+/// A span as the screen shows it: the two largest units, such as `2일 3시간`.
+pub fn duration(span: chrono::Duration) -> String {
+    let (days, hours, minutes) = (
+        span.num_days(),
+        span.num_hours() % 24,
+        span.num_minutes() % 60,
+    );
+    match (days, hours, minutes) {
+        (0, 0, 0) => "1분 미만".into(),
+        (0, 0, m) => format!("{m}분"),
+        (0, h, m) => format!("{h}시간 {m}분"),
+        (d, h, _) => format!("{d}일 {h}시간"),
+    }
 }
