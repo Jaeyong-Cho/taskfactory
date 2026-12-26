@@ -45,6 +45,22 @@ const COLUMNS: [TableColumn; 8] = [
         cell: |task, _| theme::state_dot(task).into_any_element(),
     },
     TableColumn {
+        key: "elapsed",
+        name: "소요",
+        width: 90.,
+        cell: |task, now| {
+            task.elapsed(now)
+                .map_or_else(String::new, detail::duration)
+                .into_any_element()
+        },
+    },
+    TableColumn {
+        key: "urgency",
+        name: "Urgency",
+        width: 70.,
+        cell: |task, _| format!("{:.1}", task.urgency).into_any_element(),
+    },
+    TableColumn {
         key: "description",
         name: "설명",
         width: 240.,
@@ -65,22 +81,6 @@ const COLUMNS: [TableColumn; 8] = [
                 .map_or_else(String::new, detail::date_time)
                 .into_any_element()
         },
-    },
-    TableColumn {
-        key: "elapsed",
-        name: "소요",
-        width: 90.,
-        cell: |task, now| {
-            task.elapsed(now)
-                .map_or_else(String::new, detail::duration)
-                .into_any_element()
-        },
-    },
-    TableColumn {
-        key: "urgency",
-        name: "Urgency",
-        width: 70.,
-        cell: |task, _| format!("{:.1}", task.urgency).into_any_element(),
     },
     TableColumn {
         key: "project",
