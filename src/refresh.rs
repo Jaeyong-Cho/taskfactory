@@ -1,6 +1,6 @@
 //! Reads the Tasks of a Source. Independent of GPUI.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::io;
 use std::path::PathBuf;
@@ -26,6 +26,8 @@ pub struct Source {
 #[derive(Clone, Default)]
 pub struct State {
     pub tasks: Vec<Task>,
+    /// The name of the active Context, which narrows `tasks`.
+    pub context: Option<String>,
     /// Why the last refresh failed. `tasks` then still holds what was read before.
     pub error: Option<Error>,
     /// When `tasks` was read. `None` until a refresh succeeds.
@@ -45,6 +47,13 @@ pub enum ErrorKind {
     NoTaskrc,
     BadOutput,
     Other,
+}
+
+impl Error {
+    fn new(kind: ErrorKind, source: &Source, said: &dyn fmt::Display) -> Self {
+        let detail = format!("{}: {said}", source.task.display());
+        Self { kind, detail }
+    }
 }
 
 impl fmt::Display for Error {
@@ -107,8 +116,9 @@ fn local_time<'de, D: Deserializer<'de>>(
 
 pub fn refresh(previous: State, source: &Source) -> State {
     match read(source) {
-        Ok(tasks) => State {
+        Ok((tasks, context)) => State {
             tasks,
+            context,
             error: None,
             refreshed_at: Some(Local::now()),
         },
@@ -119,10 +129,34 @@ pub fn refresh(previous: State, source: &Source) -> State {
     }
 }
 
-fn read(source: &Source) -> Result<Vec<Task>, Error> {
-    let mut tasks = export(source, &["limit:0", "export", "next"])?;
+fn read(source: &Source) -> Result<(Vec<Task>, Option<String>), Error> {
+    let (context, filter) = active_context(source)?;
+    let mut args = vec!["limit:0", "export", "next"];
+    if let Some(filter) = &filter {
+        args.insert(0, filter);
+    }
+    let mut tasks = export(source, &args)?;
     mark_blocked(source, &mut tasks)?;
-    Ok(tasks)
+    Ok((tasks, context))
+}
+
+/// The name of the active Context and the filter it puts on the `next` report. `export`
+/// ignores the Context, so the filter has to be passed to it.
+fn active_context(source: &Source) -> Result<(Option<String>, Option<String>), Error> {
+    let output = run(source, &["_show"])?;
+    let text = String::from_utf8_lossy(&output);
+    let config: HashMap<&str, &str> = text.lines().filter_map(|l| l.split_once('=')).collect();
+    let Some(&name) = config.get("context").filter(|name| !name.is_empty()) else {
+        return Ok((None, None));
+    };
+    // A Context defined by an older `task` has no `.read` and filters reads as it is.
+    let filter = config
+        .get(format!("context.{name}.read").as_str())
+        .or_else(|| config.get(format!("context.{name}").as_str()))
+        .filter(|filter| !filter.is_empty() && config.get("report.next.context") != Some(&"0"))
+        // Parentheses keep an `or` from escaping the report's own filter.
+        .map(|filter| format!("({filter})"));
+    Ok((Some(name.to_string()), filter))
 }
 
 fn mark_blocked(source: &Source, tasks: &mut [Task]) -> Result<(), Error> {
@@ -157,22 +191,24 @@ fn mark_blocked(source: &Source, tasks: &mut [Task]) -> Result<(), Error> {
 }
 
 fn export(source: &Source, args: &[&str]) -> Result<Vec<Task>, Error> {
-    let program = source.task.display();
+    let output = run(source, args)?;
+    serde_json::from_slice(&output)
+        .map_err(|error| Error::new(ErrorKind::BadOutput, source, &error))
+}
+
+/// Runs `task` without letting it change anything and returns what it printed.
+fn run(source: &Source, args: &[&str]) -> Result<Vec<u8>, Error> {
     let mut command = Command::new(&source.task);
     command.args(READ_ONLY).args(args).stdin(Stdio::null());
     // The GUI has no console, so Windows would open one for the child.
     #[cfg(windows)]
     std::os::windows::process::CommandExt::creation_flags(&mut command, CREATE_NO_WINDOW);
-    let fail = |kind, said: &dyn fmt::Display| Error {
-        kind,
-        detail: format!("{program}: {said}"),
-    };
     let output = command.output().map_err(|error| {
         let kind = match error.kind() {
             io::ErrorKind::NotFound => ErrorKind::TaskNotFound,
             _ => ErrorKind::Other,
         };
-        fail(kind, &error)
+        Error::new(kind, source, &error)
     })?;
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr);
@@ -183,7 +219,7 @@ fn export(source: &Source, args: &[&str]) -> Result<Vec<Task>, Error> {
             ErrorKind::Other
         };
         let said = format!("{}\n{}", output.status, stderr.trim());
-        return Err(fail(kind, &said));
+        return Err(Error::new(kind, source, &said));
     }
-    serde_json::from_slice(&output.stdout).map_err(|error| fail(ErrorKind::BadOutput, &error))
+    Ok(output.stdout)
 }
