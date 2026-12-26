@@ -1,11 +1,13 @@
 //! The panel that shows everything about the selected Task.
 
+use crate::sidebar;
 use chrono::{DateTime, Local};
 use gpui_kit::component::{
     ActiveTheme as _, Sizable as _, StyledExt as _,
     clipboard::Clipboard,
     description_list::{DescriptionItem, DescriptionList},
     h_flex,
+    resizable::{HandleEdge, resize_handle},
     scroll::ScrollableElement as _,
     tag::Tag,
     text::{MarkdownExtensions, TextView},
@@ -14,7 +16,21 @@ use gpui_kit::component::{
 use gpui_kit::*;
 use taskfactory::refresh::{Annotation, Dependency, Task};
 
-pub fn panel(task: Option<&Task>, now: DateTime<Local>, cx: &App) -> impl IntoElement {
+const MIN_WIDTH: f32 = 280.;
+const MAX_WIDTH: f32 = 800.;
+pub const DEFAULT_WIDTH: f32 = 420.;
+
+/// The panel's width with its edge dragged to `x`, the panel ending at `window` width.
+pub fn dragged_width(x: Pixels, window: Pixels) -> Pixels {
+    (window - x).clamp(px(MIN_WIDTH), px(MAX_WIDTH))
+}
+
+pub fn panel(
+    task: Option<&Task>,
+    width: Pixels,
+    now: DateTime<Local>,
+    cx: &App,
+) -> impl IntoElement {
     let content = v_flex().size_full().gap_4().px_3().text_sm();
     // Each Task scrolls from its own top.
     let id = SharedString::from(task.map_or("detail", |task| &task.uuid).to_owned());
@@ -41,12 +57,20 @@ pub fn panel(task: Option<&Task>, now: DateTime<Local>, cx: &App) -> impl IntoEl
             })),
     };
     div()
-        .w(px(420.))
+        .relative()
+        .w(width)
         .flex_shrink_0()
         .h_full()
         .border_l_1()
         .border_color(cx.theme().border)
         .child(content.overflow_y_scrollbar().id(id))
+        .child(
+            resize_handle("detail-edge", Axis::Horizontal)
+                .inside(HandleEdge::Leading)
+                .on_drag(sidebar::ResizeDrag::Detail, |drag, _, _, cx| {
+                    cx.new(|_| drag.clone())
+                }),
+        )
 }
 
 /// A part of the panel under its own heading.

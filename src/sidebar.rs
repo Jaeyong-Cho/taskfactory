@@ -24,9 +24,12 @@ const MIN_WIDTH: f32 = 120.;
 const MAX_WIDTH: f32 = 400.;
 pub const DEFAULT_WIDTH: f32 = 200.;
 
-/// The drag of the panel's edge. It draws nothing: the edge itself follows the pointer.
+/// The drag of a panel's edge. It draws nothing: the edge itself follows the pointer.
 #[derive(Clone)]
-pub struct ResizeDrag;
+pub enum ResizeDrag {
+    Side,
+    Detail,
+}
 
 impl Render for ResizeDrag {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
@@ -154,7 +157,7 @@ pub fn panel(
     div().relative().flex_shrink_0().child(list).child(
         resize_handle("sidebar-edge", Axis::Horizontal)
             .inside(HandleEdge::Trailing)
-            .on_drag(ResizeDrag, |drag, _, _, cx| cx.new(|_| drag.clone())),
+            .on_drag(ResizeDrag::Side, |drag, _, _, cx| cx.new(|_| drag.clone())),
     )
 }
 

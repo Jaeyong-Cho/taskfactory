@@ -154,6 +154,8 @@ struct Taskfactory {
     folded: HashSet<String>,
     /// Of the side panel, until the user drags its edge.
     side_width: Pixels,
+    /// Of the detail panel, until the user drags its edge.
+    detail_width: Pixels,
     table: Entity<TableState<TaskRows>>,
 }
 
@@ -185,6 +187,7 @@ impl Taskfactory {
             tags: Vec::new(),
             folded: HashSet::new(),
             side_width: px(sidebar::DEFAULT_WIDTH),
+            detail_width: px(detail::DEFAULT_WIDTH),
             table,
         };
         cx.observe_window_activation(window, |this, window, cx| {
@@ -339,7 +342,7 @@ impl Render for Taskfactory {
                                     .min_w_0()
                                     .child(DataTable::new(&self.table).stripe(true)),
                             )
-                            .child(detail::panel(selected, Local::now(), cx)),
+                            .child(detail::panel(selected, self.detail_width, Local::now(), cx)),
                     )
                 }),
         );
@@ -357,12 +360,19 @@ impl Render for Taskfactory {
             .items_stretch()
             .bg(cx.theme().background)
             .text_color(cx.theme().foreground)
-            .on_drag_move(
-                cx.listener(|this, e: &DragMoveEvent<sidebar::ResizeDrag>, _, cx| {
-                    this.side_width = sidebar::dragged_width(e.event.position.x);
+            .on_drag_move(cx.listener(
+                |this, e: &DragMoveEvent<sidebar::ResizeDrag>, window, cx| {
+                    let x = e.event.position.x;
+                    match e.drag(cx) {
+                        sidebar::ResizeDrag::Side => this.side_width = sidebar::dragged_width(x),
+                        sidebar::ResizeDrag::Detail => {
+                            this.detail_width =
+                                detail::dragged_width(x, window.viewport_size().width)
+                        }
+                    }
                     cx.notify();
-                }),
-            )
+                },
+            ))
             .children(side)
             .child(main)
     }
