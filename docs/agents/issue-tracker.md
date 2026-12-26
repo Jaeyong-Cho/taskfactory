@@ -19,6 +19,7 @@ Issues and specs for this repo live as Taskwarrior tasks. Use the `task` CLI for
 - **List one feature**: `task project.is:taskfactory.<slug> export`. Add `+spec` or `+ticket` to narrow it.
 - **Parent**: the `+spec` task in the same subproject. Also name its title and UUID in the ticket's `## Parent` section.
 - **Blocking**: use native dependencies. Add `depends:<uuid>,<uuid>` when creating, or `task rc.confirmation=off <uuid> modify depends:<blocker-uuid>`. Remove one with `depends:-<blocker-uuid>`. A ticket is unblocked when every blocker is completed.
+- **Spec**: the `+spec` depends on every `+ticket` of its subproject, so it unblocks once they are all completed. Add each new ticket: `task rc.confirmation=off <spec-uuid> modify depends:<ticket-uuid>`. `scripts/ticket-gate.sh list` warns about an open spec that misses one.
 - **Frontier**: `task project.is:taskfactory.<slug> +ticket +PENDING +UNBLOCKED -ACTIVE export`.
 - **Claim**: `task rc.confirmation=off <uuid> start`, before any work.
 - **Commit**: add the trailer `Ticket: <uuid>`, naming the started ticket, beside any `Co-Authored-By` line.

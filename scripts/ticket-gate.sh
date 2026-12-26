@@ -25,6 +25,14 @@ START='Look for a matching open ticket: scripts/ticket-gate.sh list
 Start it: task rc.confirmation=off <uuid> start
 If there is none, create one first (see Create in docs/agents/issue-tracker.md).'
 
+unlinked() { # unlinked: open specs, each with the tickets of its subproject that it does not depend on
+  task rc.verbose=nothing rc.context= '(project.is:taskfactory or project:taskfactory.)' export |
+    jq -r '. as $all | $all[] | select(.status == "pending" and (.tags // [] | index("spec")))
+      | . as $spec | [$all[] | select(.project == $spec.project and (.tags // [] | index("ticket"))
+          and ([.uuid] | inside($spec.depends // []) | not)) | .uuid[0:8]]
+      | select(length > 0) | "\($spec.uuid[0:8])  \($spec.description)  misses: \(join(" "))"'
+}
+
 case "${1:-}" in
 list) # SessionStart hook
   git config core.hooksPath .githooks
@@ -32,6 +40,8 @@ list) # SessionStart hook
   tickets | jq -r 'sort_by(.start == null)[]
     | [.uuid[0:8], (if .start then "STARTED" else "-" end), (.tags // [] | join(",")), .project, .description]
     | join("  ")'
+  missing=$(unlinked)
+  [[ -z $missing ]] || printf 'A spec must depend on all its tickets: task rc.confirmation=off <spec> modify depends:<ticket>,...\n%s\n' "$missing"
   ;;
 
 edit) # PreToolUse hook: exit 2 refuses the edit
