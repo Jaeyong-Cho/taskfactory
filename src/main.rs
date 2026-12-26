@@ -3,6 +3,8 @@
 
 mod detail;
 
+use std::time::Duration;
+
 use gpui_kit::component::{
     ActiveTheme as _, SelectionKey, h_flex,
     table::{Column, DataTable, TableDelegate, TableEvent, TableState},
@@ -10,7 +12,7 @@ use gpui_kit::component::{
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use taskfactory::refresh::{self, Source, State};
+use taskfactory::refresh::{self, Config, ErrorKind, State};
 
 actions!(taskfactory, [Quit, Refresh]);
 
@@ -76,7 +78,7 @@ impl TableDelegate for TaskRows {
 }
 
 struct Taskfactory {
-    source: Source,
+    config: Config,
     state: State,
     loading: bool,
     table: Entity<TableState<TaskRows>>,
@@ -102,9 +104,7 @@ impl Taskfactory {
         })
         .detach();
         let mut this = Self {
-            source: Source {
-                task: "task".into(),
-            },
+            config: config(),
             state: State::default(),
             loading: false,
             table,
@@ -127,8 +127,8 @@ impl Taskfactory {
         }
         self.loading = true;
         cx.notify();
-        let (previous, source) = (self.state.clone(), self.source.clone());
-        let work = cx.background_spawn(async move { refresh::refresh(previous, &source) });
+        let (previous, config) = (self.state.clone(), self.config.clone());
+        let work = cx.background_spawn(async move { refresh::refresh(previous, &config) });
         cx.spawn(async move |this, cx| {
             let state = work.await;
             this.update(cx, |this, cx| {
@@ -145,10 +145,29 @@ impl Taskfactory {
     }
 }
 
+/// Reads `taskfactory/config.toml` in the OS's configuration directory: `~/Library/Application
+/// Support` on macOS, `%APPDATA%` on Windows.
+fn config() -> Config {
+    Config {
+        file: dirs::config_dir()
+            .unwrap_or_default()
+            .join("taskfactory")
+            .join("config.toml"),
+        // Windows has no native `task`.
+        local_task: (!cfg!(windows)).then(|| "task".into()),
+        ssh: "ssh".into(),
+        timeout: Duration::from_secs(30),
+    }
+}
+
 impl Render for Taskfactory {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let empty = self.state.tasks.is_empty();
         let error = self.state.error.as_ref().map(|error| {
+            // Setup instructions, with nothing read yet to date.
+            if error.kind == ErrorKind::NotConfigured {
+                return error.to_string();
+            }
             let read_at = self.state.refreshed_at.map_or_else(
                 || "없음".into(),
                 |at| at.format("%Y-%m-%d %H:%M:%S").to_string(),

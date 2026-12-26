@@ -2,9 +2,13 @@
 
 use std::collections::{HashMap, HashSet};
 use std::fmt;
-use std::io;
+use std::fs;
+use std::io::{self, Read};
 use std::path::PathBuf;
-use std::process::{Command, Stdio};
+use std::process::{Child, Command, Output, Stdio};
+use std::sync::mpsc;
+use std::thread;
+use std::time::{Duration, Instant};
 
 use chrono::{DateTime, Local, NaiveDateTime};
 use serde::{Deserialize, Deserializer};
@@ -16,11 +20,137 @@ const READ_ONLY: [&str; 3] = ["rc.gc=0", "rc.recurrence=0", "rc.hooks=0"];
 #[cfg(windows)]
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
-/// The Taskwarrior installation whose Tasks are shown.
+/// What to write in the configuration file, shown when there is none to fall back on.
+const EXAMPLE: &str = r#"
+예:
+host = "my-server"       # `~/.ssh/config`의 호스트 별칭 또는 user@주소
+task = "/usr/bin/task"   # 원격의 `task` 경로. 생략하면 `task`"#;
+
+/// Where to learn which Source to read. The file is read anew at every refresh.
 #[derive(Clone)]
-pub struct Source {
-    /// The `task` program to run.
-    pub task: PathBuf,
+pub struct Config {
+    /// The TOML file that chooses the Source.
+    pub file: PathBuf,
+    /// The `task` to run on this computer when the file names no host. `None` where there is
+    /// none to run.
+    pub local_task: Option<PathBuf>,
+    /// The `ssh` program.
+    pub ssh: PathBuf,
+    /// How long one run of `ssh` or `task` may take.
+    pub timeout: Duration,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct File {
+    host: Option<String>,
+    task: Option<String>,
+}
+
+/// One word of a POSIX shell command, taken literally.
+fn quote(word: &str) -> String {
+    format!("'{}'", word.replace('\'', r"'\''"))
+}
+
+/// The Taskwarrior installation whose Tasks are shown.
+struct Source {
+    /// The `task` program, on the host if there is one.
+    task: PathBuf,
+    ssh: Option<Ssh>,
+    timeout: Duration,
+}
+
+struct Ssh {
+    program: PathBuf,
+    host: String,
+}
+
+impl Source {
+    fn of(config: &Config) -> Result<Self, Error> {
+        let path = config.file.display().to_string();
+        let bad = |said: &dyn fmt::Display| Error::new(ErrorKind::BadConfig, &path, said);
+        let file: Option<File> = match fs::read_to_string(&config.file) {
+            // Its message names the line and shows it.
+            Ok(text) => Some(toml::from_str(&text).map_err(|error| bad(&error))?),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => None,
+            Err(error) => return Err(bad(&error)),
+        };
+        let File { host, task } = file.unwrap_or_default();
+        for (key, value) in [("host", &host), ("task", &task)] {
+            if value.as_ref().is_some_and(|value| value.trim().is_empty()) {
+                return Err(bad(&format!("`{key}`의 값이 비어 있습니다.")));
+            }
+        }
+        let (task, ssh) = match (host, &config.local_task) {
+            (Some(host), _) => {
+                let program = config.ssh.clone();
+                let task = task.unwrap_or_else(|| "task".into());
+                (task.into(), Some(Ssh { program, host }))
+            }
+            (None, Some(local)) => (task.map_or_else(|| local.clone(), PathBuf::from), None),
+            (None, None) => {
+                return Err(Error::new(ErrorKind::NotConfigured, &path, &EXAMPLE));
+            }
+        };
+        Ok(Self {
+            task,
+            ssh,
+            timeout: config.timeout,
+        })
+    }
+
+    fn command(&self, args: &[&str]) -> Command {
+        let Some(ssh) = &self.ssh else {
+            let mut command = Command::new(&self.task);
+            command.args(READ_ONLY).args(args);
+            return command;
+        };
+        // `ssh` hands the remote shell one line, so each word is quoted for it.
+        let task = self.task.to_string_lossy();
+        let remote: Vec<String> = [task.as_ref()]
+            .into_iter()
+            .chain(READ_ONLY)
+            .chain(args.iter().copied())
+            .map(quote)
+            .collect();
+        let mut command = Command::new(&ssh.program);
+        // No password prompt to wait at, and no terminal.
+        command.args(["-T", "-n", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10"]);
+        command.args(["--", &ssh.host, &remote.join(" ")]);
+        command
+    }
+
+    /// Why the program ran and failed.
+    fn failure(&self, status: Option<i32>, stderr: &str) -> ErrorKind {
+        // What Taskwarrior 3 says before it gives up for lack of a `.taskrc`.
+        if stderr.contains("Cannot proceed without rc file") {
+            return ErrorKind::NoTaskrc;
+        }
+        match status {
+            // 255 is `ssh` itself failing, and 127 the remote shell not finding the command.
+            Some(255) if self.ssh.is_some() => {
+                if stderr.contains("Host key verification failed") {
+                    ErrorKind::HostKey
+                } else if stderr.contains("Permission denied (")
+                    || stderr.contains("Too many authentication failures")
+                {
+                    ErrorKind::Authentication
+                } else {
+                    ErrorKind::Connection
+                }
+            }
+            Some(127) if self.ssh.is_some() => ErrorKind::RemoteTaskNotFound,
+            _ => ErrorKind::Other,
+        }
+    }
+
+    fn program(&self) -> String {
+        let task = self.task.display();
+        match &self.ssh {
+            Some(ssh) => format!("{}: {task}", ssh.host),
+            None => task.to_string(),
+        }
+    }
 }
 
 #[derive(Clone, Default)]
@@ -46,12 +176,22 @@ pub enum ErrorKind {
     TaskNotFound,
     NoTaskrc,
     BadOutput,
+    SshNotFound,
+    Connection,
+    Authentication,
+    HostKey,
+    RemoteTaskNotFound,
+    Timeout,
+    /// There is no configuration file and no `task` on this computer.
+    NotConfigured,
+    BadConfig,
     Other,
 }
 
 impl Error {
-    fn new(kind: ErrorKind, source: &Source, said: &dyn fmt::Display) -> Self {
-        let detail = format!("{}: {said}", source.task.display());
+    /// `subject` is the program or file that `said` is about.
+    fn new(kind: ErrorKind, subject: &str, said: &dyn fmt::Display) -> Self {
+        let detail = format!("{subject}: {said}");
         Self { kind, detail }
     }
 }
@@ -64,6 +204,22 @@ impl fmt::Display for Error {
                 "`.taskrc` 파일이 없습니다. 터미널에서 `task`를 한 번 실행해 만드세요."
             }
             ErrorKind::BadOutput => "`task`의 출력을 읽을 수 없습니다.",
+            ErrorKind::SshNotFound => "`ssh` 프로그램을 찾을 수 없습니다. OpenSSH를 설치하세요.",
+            ErrorKind::Connection => "SSH 접속에 실패했습니다.",
+            ErrorKind::Authentication => {
+                "SSH 인증에 실패했습니다. 비밀번호를 묻지 않는 키 접속이 필요합니다."
+            }
+            ErrorKind::HostKey => {
+                "SSH 호스트 키를 확인할 수 없습니다. 터미널에서 `ssh`로 한 번 접속해 등록하세요."
+            }
+            ErrorKind::RemoteTaskNotFound => {
+                "원격에서 `task`를 찾을 수 없습니다. 설정 파일의 `task`에 전체 경로를 적으세요."
+            }
+            ErrorKind::Timeout => "제한 시간 안에 응답이 없습니다.",
+            ErrorKind::NotConfigured => {
+                "SSH 호스트가 설정되지 않았습니다. 아래 설정 파일을 만든 뒤 갱신하세요(Ctrl+R)."
+            }
+            ErrorKind::BadConfig => "설정 파일이 잘못되었습니다.",
             ErrorKind::Other => "`task` 실행에 실패했습니다.",
         };
         write!(f, "{summary}\n{}", self.detail)
@@ -146,8 +302,8 @@ fn local_time<'de, D: Deserializer<'de>>(
     Ok(Some(utc.and_utc().with_timezone(&Local)))
 }
 
-pub fn refresh(previous: State, source: &Source) -> State {
-    match read(source) {
+pub fn refresh(previous: State, config: &Config) -> State {
+    match Source::of(config).and_then(|source| read(&source)) {
         Ok((tasks, context)) => State {
             tasks,
             context,
@@ -238,33 +394,71 @@ fn resolve_dependencies(source: &Source, tasks: &mut [Task]) -> Result<(), Error
 fn export(source: &Source, args: &[&str]) -> Result<Vec<Task>, Error> {
     let output = run(source, args)?;
     serde_json::from_slice(&output)
-        .map_err(|error| Error::new(ErrorKind::BadOutput, source, &error))
+        .map_err(|error| Error::new(ErrorKind::BadOutput, &source.program(), &error))
 }
 
 /// Runs `task` without letting it change anything and returns what it printed.
 fn run(source: &Source, args: &[&str]) -> Result<Vec<u8>, Error> {
-    let mut command = Command::new(&source.task);
-    command.args(READ_ONLY).args(args).stdin(Stdio::null());
+    let mut command = source.command(args);
+    command
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
     // The GUI has no console, so Windows would open one for the child.
     #[cfg(windows)]
     std::os::windows::process::CommandExt::creation_flags(&mut command, CREATE_NO_WINDOW);
-    let output = command.output().map_err(|error| {
-        let kind = match error.kind() {
-            io::ErrorKind::NotFound => ErrorKind::TaskNotFound,
-            _ => ErrorKind::Other,
-        };
-        Error::new(kind, source, &error)
-    })?;
+    let output = command
+        .spawn()
+        .and_then(|child| output_within(child, source.timeout))
+        .map_err(|error| {
+            let kind = match error.kind() {
+                io::ErrorKind::NotFound if source.ssh.is_some() => ErrorKind::SshNotFound,
+                io::ErrorKind::NotFound => ErrorKind::TaskNotFound,
+                io::ErrorKind::TimedOut => ErrorKind::Timeout,
+                _ => ErrorKind::Other,
+            };
+            Error::new(kind, &source.program(), &error)
+        })?;
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr);
-        // What Taskwarrior 3 says before it gives up for lack of a `.taskrc`.
-        let kind = if stderr.contains("Cannot proceed without rc file") {
-            ErrorKind::NoTaskrc
-        } else {
-            ErrorKind::Other
-        };
+        let kind = source.failure(output.status.code(), &stderr);
         let said = format!("{}\n{}", output.status, stderr.trim());
-        return Err(Error::new(kind, source, &said));
+        return Err(Error::new(kind, &source.program(), &said));
     }
     Ok(output.stdout)
+}
+
+/// Like `Child::wait_with_output`, but kills a child that takes longer than `timeout`.
+fn output_within(mut child: Child, timeout: Duration) -> io::Result<Output> {
+    let deadline = Instant::now() + timeout;
+    let stdout = drain(child.stdout.take());
+    let stderr = drain(child.stderr.take());
+    let receive = |pipe: mpsc::Receiver<io::Result<Vec<u8>>>| {
+        pipe.recv_timeout(deadline.saturating_duration_since(Instant::now()))
+            .unwrap_or_else(|_| Err(io::ErrorKind::TimedOut.into()))
+    };
+    let read = receive(stdout).and_then(|stdout| Ok((stdout, receive(stderr)?)));
+    if read.is_err() {
+        // It may have just exited by itself.
+        let _ = child.kill();
+    }
+    let status = child.wait()?;
+    let (stdout, stderr) = read?;
+    Ok(Output {
+        status,
+        stdout,
+        stderr,
+    })
+}
+
+/// Reads a pipe to its end on another thread, so that neither pipe fills up and stalls the child.
+fn drain(pipe: Option<impl Read + Send + 'static>) -> mpsc::Receiver<io::Result<Vec<u8>>> {
+    let (sender, receiver) = mpsc::channel();
+    thread::spawn(move || {
+        let mut bytes = Vec::new();
+        let read = pipe.map_or(Ok(0), |mut pipe| pipe.read_to_end(&mut bytes));
+        // Nobody is left to tell once the deadline has passed.
+        let _ = sender.send(read.map(|_| bytes));
+    });
+    receiver
 }

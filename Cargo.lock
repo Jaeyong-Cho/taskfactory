@@ -6534,10 +6534,12 @@ name = "taskfactory"
 version = "0.1.0"
 dependencies = [
  "chrono",
+ "dirs 6.0.0",
  "gpui-kit",
  "serde",
  "serde_json",
  "tempfile",
+ "toml 1.2.3+spec-1.1.0",
 ]
 
 [[package]]
