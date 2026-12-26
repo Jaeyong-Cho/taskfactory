@@ -24,6 +24,7 @@ use gpui_kit::*;
 use taskfactory::filter::Filter;
 use taskfactory::refresh::{self, Config, ErrorKind, State};
 use taskfactory::stats::Period;
+use taskfactory::trail::Trail;
 
 actions!(taskfactory, [Quit, Refresh]);
 
@@ -150,6 +151,8 @@ struct Taskfactory {
     state: State,
     loading: bool,
     filter: Filter,
+    /// The way back from the dependencies opened.
+    trail: Trail,
     /// Whether the graphs replace the table.
     show_stats: bool,
     /// The span the statistics are counted in.
@@ -199,6 +202,7 @@ impl Taskfactory {
             state: State::default(),
             loading: false,
             filter: Filter::default(),
+            trail: Trail::default(),
             show_stats: false,
             period: Period::Week,
             projects: Vec::new(),
@@ -274,6 +278,19 @@ impl Taskfactory {
                 table.scroll_to_row(row, cx);
             }
         });
+    }
+
+    /// Opens a dependency of the Task `from`, remembering the way back.
+    fn follow(&mut self, from: &str, to: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.trail.follow(from, to);
+        self.open(to, window, cx);
+    }
+
+    /// Opens the Task that the selected dependency was opened from.
+    fn back(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(uuid) = self.trail.back() {
+            self.open(&uuid, window, cx);
+        }
     }
 
     /// Lists the projects and tags, and fills the table with the Tasks the `Filter` shows.
@@ -425,6 +442,7 @@ impl Render for Taskfactory {
             detail::panel(
                 selected,
                 &self.state.tasks,
+                &self.trail,
                 self.detail_width,
                 Local::now(),
                 cx,
