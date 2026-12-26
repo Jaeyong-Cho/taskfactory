@@ -102,7 +102,7 @@ pub fn style_row(row: Stateful<Div>, task: &Task, cx: &App) -> Stateful<Div> {
 }
 
 /// Whether the Task is completed, active, blocked, both of these or none, as a colored circle.
-/// The ring shows how many dependencies are finished, full without any, and a spinner joins it while the Task is active.
+/// The ring shows how many dependencies are finished, full without any. A spinner replaces it while the Task is active.
 pub fn state_circle(task: &Task) -> impl IntoElement {
     // Brighter than Token's text colors, which are too dark to tell apart in a circle.
     let color = match (task.active(), task.blocked) {
@@ -112,22 +112,19 @@ pub fn state_circle(task: &Task) -> impl IntoElement {
         (true, false) => rgb(0x30a46c),
         (false, false) => rgb(0xa8a29a),
     };
-    h_flex()
-        .h_full()
-        .gap_1()
-        .child(
-            ProgressCircle::new(SharedString::from(format!("progress-{}", task.uuid)))
-                .color(Hsla::from(color))
-                .value(
-                    task.progress()
-                        .map_or(100., |(done, total)| done as f32 / total as f32 * 100.),
-                )
-                .size_4(),
-        )
-        .children(
-            task.active()
-                .then(|| Spinner::new().small().color(Hsla::from(color))),
-        )
+    let state = h_flex().h_full();
+    if task.active() {
+        return state.child(Spinner::new().small().color(Hsla::from(color)));
+    }
+    state.child(
+        ProgressCircle::new(SharedString::from(format!("progress-{}", task.uuid)))
+            .color(Hsla::from(color))
+            .value(
+                task.progress()
+                    .map_or(100., |(done, total)| done as f32 / total as f32 * 100.),
+            )
+            .size_4(),
+    )
 }
 
 #[cfg(test)]
