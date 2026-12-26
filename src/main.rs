@@ -362,13 +362,8 @@ impl Render for Taskfactory {
             );
             format!("{error}\n마지막 갱신: {read_at}")
         });
-        let notice = if self.loading {
-            Some("불러오는 중…")
-        } else if empty && self.state.error.is_none() {
-            Some("보여줄 Task가 없습니다.")
-        } else {
-            None
-        };
+        let notice = (empty && self.state.refreshed_at.is_some() && self.state.error.is_none())
+            .then_some("보여줄 Task가 없습니다.");
         let completed = self.state.tasks.iter().filter(|t| t.completed()).count();
         let hiding = self.filter.hide_completed;
         // The icon shows what the table does now; the tooltip says what a click does.
@@ -414,6 +409,14 @@ impl Render for Taskfactory {
                     })),
             )
             .child(div().flex_1())
+            // Not in the content, which would move down for the length of every refresh.
+            .children(self.loading.then(|| {
+                div()
+                    .pr_2()
+                    .text_sm()
+                    .text_color(cx.theme().muted_foreground)
+                    .child("불러오는 중…")
+            }))
             .child(Input::new(&self.search).small().cleanable(true).w(px(220.)));
         let weeks = (self.show_stats && self.state.refreshed_at.is_some())
             .then(|| taskfactory::stats::bucketed(&self.state.tasks, Local::now(), self.period));
