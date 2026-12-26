@@ -34,10 +34,6 @@ actions!(taskfactory, [Quit, Refresh, Back]);
 /// side and detail panels.
 const WINDOW_SIZE: Size<Pixels> = size(px(1400.), px(720.));
 
-/// Of the statistics above the table: the period picker and the whole Burndown chart.
-/// The rest is scrolled to.
-const STATS_HEIGHT: Pixels = px(290.);
-
 struct TableColumn {
     key: &'static str,
     name: &'static str,
@@ -742,14 +738,7 @@ impl Render for Taskfactory {
                         .map(|name| format!("Context: {name}")),
                 )
                 .children(error)
-                .children(weeks.map(|weeks| {
-                    div().h(STATS_HEIGHT).flex_shrink_0().child(graphs::panel(
-                        self.period,
-                        &weeks,
-                        picker,
-                        cx,
-                    ))
-                }))
+                .children(weeks.map(|weeks| graphs::panel(self.period, &weeks, picker, cx)))
                 .children(placeholder)
                 .when(!empty, |view| {
                     view.child(
