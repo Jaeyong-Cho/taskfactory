@@ -9,7 +9,8 @@ pub struct Filter {
     pub hide_completed: bool,
     pub project: Option<String>,
     pub tag: Option<String>,
-    /// Text that a Task's project or one of its tags must contain, ignoring case.
+    /// Text that a Task's title, project, one of its tags or one of its annotations must
+    /// contain, ignoring case.
     pub search: String,
 }
 
@@ -73,9 +74,11 @@ impl Filter {
     fn searched(&self, task: &Task) -> bool {
         let search = self.search.to_lowercase();
         search.is_empty()
-            || std::iter::once(&task.project)
+            || [&task.description, &task.project]
+                .into_iter()
                 .chain(&task.tags)
-                .any(|name| name.to_lowercase().contains(&search))
+                .chain(task.annotations.iter().map(|item| &item.description))
+                .any(|text| text.to_lowercase().contains(&search))
     }
 
     /// Whether the Task counts toward the lists.
