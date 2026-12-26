@@ -5,6 +5,7 @@ mod detail;
 mod sidebar;
 mod theme;
 
+use std::collections::HashSet;
 use std::time::Duration;
 
 use gpui_kit::component::{
@@ -137,6 +138,8 @@ struct Taskfactory {
     /// The projects and tags of the `State` to pick from, with their Task counts.
     projects: Vec<(String, usize)>,
     tags: Vec<(String, usize)>,
+    /// The folded folders of the side panel, by key.
+    folded: HashSet<String>,
     table: Entity<TableState<TaskRows>>,
 }
 
@@ -166,6 +169,7 @@ impl Taskfactory {
             filter: Filter::default(),
             projects: Vec::new(),
             tags: Vec::new(),
+            folded: HashSet::new(),
             table,
         };
         cx.observe_window_activation(window, |this, window, cx| {

@@ -1,97 +1,223 @@
-//! The panel that lists the projects and tags to narrow the table to.
+//! The panel that lists the projects and tags to narrow the table to, drawn like Zed's file tree.
 
-use gpui_kit::component::{
-    ActiveTheme as _, Collapsible,
-    sidebar::{Sidebar, SidebarGroup, SidebarItem, SidebarMenu, SidebarMenuItem},
-};
+use gpui_kit::assets::IconName;
+use gpui_kit::component::{ActiveTheme as _, Icon, h_flex, v_flex};
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use crate::Taskfactory;
 
-/// What the panel stacks: `전체` stands alone, under no heading.
-#[derive(Clone)]
-enum Section {
-    All(Box<SidebarMenu>),
-    Group(SidebarGroup<SidebarMenu>),
-}
+/// Width of one level of indent, which is also where its guide line runs.
+const INDENT: f32 = 16.;
 
-impl Collapsible for Section {
-    fn is_collapsed(&self) -> bool {
-        false
-    }
-
-    fn collapsed(self, _: bool) -> Self {
-        self
-    }
-}
-
-impl SidebarItem for Section {
-    fn render(
-        self,
-        id: impl Into<ElementId>,
-        window: &mut Window,
-        cx: &mut App,
-    ) -> impl IntoElement {
-        match self {
-            Self::All(menu) => menu.render(id, window, cx).into_any_element(),
-            Self::Group(group) => group.render(id, window, cx).into_any_element(),
-        }
-    }
+/// A folder holds its children; clicking its chevron folds them.
+struct Fold {
+    key: String,
+    open: bool,
 }
 
 /// `total` is the number of Tasks under `전체`.
 pub fn panel(total: usize, this: &Taskfactory, cx: &Context<Taskfactory>) -> impl IntoElement {
     let filter = &this.filter;
-    let all = item("all", "전체", total)
-        .active(filter.project.is_none() && filter.tag.is_none())
+    let mut rows = vec![
+        row(
+            "all",
+            0,
+            None,
+            IconName::Inbox,
+            "전체",
+            total,
+            filter.project.is_none() && filter.tag.is_none(),
+            cx,
+        )
         .on_click(cx.listener(|this, _, _, cx| {
             this.filter.project = None;
             this.filter.tag = None;
             this.show_rows(cx);
-        }));
-    let projects = this.projects.iter().map(|(name, count)| {
-        let depth = name.matches('.').count();
-        let label = name.rsplit('.').next().unwrap_or(name);
-        let selected = filter.project.as_ref() == Some(name);
-        let name = name.clone();
-        item(format!("project:{name}"), label, *count)
-            .pl(px(8. + 12. * depth as f32))
-            .active(selected)
-            .on_click(cx.listener(move |this, _, _, cx| {
-                this.filter.project = (!selected).then(|| name.clone());
-                this.show_rows(cx);
-            }))
-    });
-    let tags = this.tags.iter().map(|(name, count)| {
-        let selected = filter.tag.as_ref() == Some(name);
-        let name = name.clone();
-        item(format!("tag:{name}"), &name, *count)
-            .active(selected)
-            .on_click(cx.listener(move |this, _, _, cx| {
-                this.filter.tag = (!selected).then(|| name.clone());
-                this.show_rows(cx);
-            }))
-    });
-    let group = |name: &'static str, items: Vec<SidebarMenuItem>| {
-        (!items.is_empty()).then(|| {
-            Section::Group(SidebarGroup::new(name).child(SidebarMenu::new().children(items)))
-        })
-    };
-    Sidebar::new("sidebar")
-        .collapsible(false)
-        .w(px(180.))
-        .child(Section::All(Box::new(SidebarMenu::new().child(all))))
-        .children(group("프로젝트", projects.collect()))
-        .children(group("태그", tags.collect()))
+        })),
+    ];
+
+    if !this.projects.is_empty() {
+        let open = !this.folded.contains("projects");
+        rows.push(heading("projects", "프로젝트", open, cx));
+        let mut hidden: Option<&str> = None;
+        for (ix, (name, count)) in this.projects.iter().enumerate() {
+            // Lists run depth first, so what a folded project hides is the run that follows it.
+            if hidden.is_some_and(|folded| {
+                name.strip_prefix(folded)
+                    .is_some_and(|r| r.starts_with('.'))
+            }) {
+                continue;
+            }
+            hidden = None;
+            if !open {
+                break;
+            }
+            let is_folder = this.projects.get(ix + 1).is_some_and(|(next, _)| {
+                next.strip_prefix(name.as_str())
+                    .is_some_and(|r| r.starts_with('.'))
+            });
+            let key = format!("project:{name}");
+            let fold = is_folder.then(|| Fold {
+                open: !this.folded.contains(&key),
+                key: key.clone(),
+            });
+            if fold.as_ref().is_some_and(|fold| !fold.open) {
+                hidden = Some(name);
+            }
+            let selected = filter.project.as_ref() == Some(name);
+            let label = name.rsplit('.').next().unwrap_or(name);
+            let icon = match &fold {
+                Some(fold) if fold.open => IconName::FolderOpen,
+                Some(_) => IconName::Folder,
+                None => IconName::Dot,
+            };
+            let depth = name.matches('.').count() + 1;
+            let name = name.clone();
+            rows.push(
+                row(key, depth, fold, icon, label, *count, selected, cx).on_click(cx.listener(
+                    move |this, _, _, cx| {
+                        this.filter.project = (!selected).then(|| name.clone());
+                        this.show_rows(cx);
+                    },
+                )),
+            );
+        }
+    }
+
+    if !this.tags.is_empty() {
+        let open = !this.folded.contains("tags");
+        rows.push(heading("tags", "태그", open, cx));
+        for (name, count) in this.tags.iter().take_while(|_| open) {
+            let selected = filter.tag.as_ref() == Some(name);
+            let label = name.clone();
+            let name = name.clone();
+            rows.push(
+                row(
+                    format!("tag:{name}"),
+                    1,
+                    None,
+                    IconName::Tag,
+                    &label,
+                    *count,
+                    selected,
+                    cx,
+                )
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.filter.tag = (!selected).then(|| name.clone());
+                    this.show_rows(cx);
+                })),
+            );
+        }
+    }
+
+    v_flex()
+        .id("sidebar")
+        .w(px(200.))
+        .flex_shrink_0()
+        .overflow_y_scroll()
+        .p_1()
+        .gap_px()
+        .bg(cx.theme().sidebar)
+        .border_r_1()
+        .border_color(cx.theme().sidebar_border)
+        .children(rows)
 }
 
-/// An entry of the panel, with the number of its Tasks at the end.
-fn item(id: impl Into<SharedString>, label: &str, count: usize) -> SidebarMenuItem {
-    SidebarMenuItem::new(label.to_owned())
+/// A top-level folder that holds a list, which folds when clicked.
+fn heading(
+    key: &'static str,
+    label: &'static str,
+    open: bool,
+    cx: &Context<Taskfactory>,
+) -> Stateful<Div> {
+    let fold = Fold {
+        key: key.to_owned(),
+        open,
+    };
+    let icon = if open {
+        IconName::FolderOpen
+    } else {
+        IconName::Folder
+    };
+    row(key, 0, Some(fold), icon, label, 0, false, cx)
+        .on_click(cx.listener(move |this, _, _, cx| toggle(this, key, cx)))
+}
+
+fn toggle(this: &mut Taskfactory, key: &str, cx: &mut Context<Taskfactory>) {
+    if !this.folded.remove(key) {
+        this.folded.insert(key.to_owned());
+    }
+    cx.notify();
+}
+
+/// One line of the tree: guides for each level of `depth`, a chevron when it is a folder, an
+/// icon, the label, and the number of its Tasks at the end (none when zero).
+#[allow(clippy::too_many_arguments)]
+fn row(
+    id: impl Into<SharedString>,
+    depth: usize,
+    fold: Option<Fold>,
+    icon: IconName,
+    label: &str,
+    count: usize,
+    selected: bool,
+    cx: &Context<Taskfactory>,
+) -> Stateful<Div> {
+    let theme = cx.theme();
+    let guides = (0..depth).map(|level| {
+        div()
+            .absolute()
+            .top_0()
+            .bottom_0()
+            .left(px(6. + INDENT * level as f32 + 6.))
+            .w_px()
+            .bg(theme.sidebar_border)
+    });
+    let chevron = fold.map(|fold| {
+        let key = fold.key;
+        let name = if fold.open {
+            IconName::ChevronDown
+        } else {
+            IconName::ChevronRight
+        };
+        div()
+            .id(SharedString::from(format!("fold:{key}")))
+            .on_click(cx.listener(move |this, _, _, cx| {
+                cx.stop_propagation();
+                toggle(this, &key, cx);
+            }))
+            .child(Icon::new(name).size_3().text_color(theme.muted_foreground))
+    });
+    h_flex()
         .id(id.into())
-        .suffix(move |_, cx| {
-            div()
-                .text_color(cx.theme().muted_foreground)
-                .child(count.to_string())
+        .relative()
+        .h_6()
+        .pl(px(6. + INDENT * depth as f32))
+        .pr_2()
+        .gap_1()
+        .items_center()
+        .rounded_sm()
+        .text_sm()
+        .cursor_pointer()
+        .when(selected, |row| {
+            row.bg(theme.sidebar_accent)
+                .text_color(theme.sidebar_accent_foreground)
+        })
+        .when(!selected, |row| {
+            row.hover(|row| row.bg(theme.sidebar_accent.opacity(0.5)))
+        })
+        .children(guides)
+        // Leaves keep the chevron's width, so that icons line up with their siblings' folders.
+        .child(div().w_3().children(chevron))
+        .child(Icon::new(icon).size_4().text_color(theme.muted_foreground))
+        .child(div().flex_1().min_w_0().truncate().child(label.to_owned()))
+        .when(count > 0, |row| {
+            row.child(
+                div()
+                    .text_xs()
+                    .text_color(theme.muted_foreground)
+                    .child(count.to_string()),
+            )
         })
 }
