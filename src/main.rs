@@ -2,6 +2,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod detail;
+mod theme;
 
 use std::time::Duration;
 
@@ -97,6 +98,15 @@ impl TableDelegate for TaskRows {
     /// Keeps the selection on its Task when a refresh reorders the rows.
     fn row_key(&self, row: usize, _: &App) -> Option<SelectionKey> {
         Some(SharedString::from(self.tasks[row].uuid.clone()).into())
+    }
+
+    fn render_tr(
+        &mut self,
+        row: usize,
+        _: &mut Window,
+        cx: &mut Context<TableState<Self>>,
+    ) -> Stateful<Div> {
+        theme::style_row(div().id(("row", row)), &self.tasks[row], cx)
     }
 
     fn render_td(
@@ -240,7 +250,12 @@ impl Render for Taskfactory {
                         .flex_1()
                         .min_h_0()
                         .items_stretch()
-                        .child(div().flex_1().min_w_0().child(DataTable::new(&self.table)))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .child(DataTable::new(&self.table).stripe(true)),
+                        )
                         .child(detail::panel(selected, cx)),
                 )
             })
@@ -252,6 +267,7 @@ fn main() {
         .with_assets(gpui_kit::assets::Assets)
         .run(|cx| {
             gpui_kit::init(cx);
+            theme::init(cx);
             let quit = if cfg!(target_os = "macos") {
                 "cmd-q"
             } else {
