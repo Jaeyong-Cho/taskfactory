@@ -2,8 +2,9 @@
 
 use crate::{Taskfactory, sidebar};
 use chrono::{DateTime, Local};
+use gpui_kit::assets::IconName;
 use gpui_kit::component::{
-    ActiveTheme as _, Sizable as _, StyledExt as _,
+    ActiveTheme as _, Icon, Sizable as _, StyledExt as _,
     clipboard::Clipboard,
     description_list::{DescriptionItem, DescriptionList},
     h_flex,
@@ -37,7 +38,13 @@ pub fn panel(
     // Each Task scrolls from its own top.
     let id = SharedString::from(task.map_or("detail", |task| &task.uuid).to_owned());
     let content = match task {
-        None => content.child("행을 선택하세요."),
+        None => content
+            .items_center()
+            .justify_center()
+            .gap_2()
+            .text_color(cx.theme().muted_foreground)
+            .child(Icon::new(IconName::PanelRight).size_8())
+            .child("Task를 선택하면 상세 정보가 여기에 표시됩니다."),
         Some(task) => content
             .child(
                 div()
