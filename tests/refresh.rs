@@ -272,6 +272,25 @@ fn a_failed_read_says_why_instead_of_looking_empty() {
     assert!(message.contains(".taskrc"), "{message}");
 }
 
+/// `task` reports every override it was started with before it says what is wrong.
+#[test]
+fn a_failed_read_leaves_out_the_overrides_that_task_reports() {
+    let fixture = Fixture::new();
+    fs::remove_file(fixture.dir.path().join("taskrc")).unwrap();
+
+    let message = fixture.refresh().error.expect("an error").to_string();
+
+    let said: Vec<&str> = message.lines().skip(1).collect();
+    let program = fixture.program.display();
+    assert_eq!(
+        said,
+        [
+            format!("{program}: exit status: 2").as_str(),
+            "Cannot proceed without rc file.",
+        ]
+    );
+}
+
 #[test]
 fn a_failure_keeps_the_last_list_and_time_until_a_refresh_succeeds() {
     let fixture = Fixture::new();

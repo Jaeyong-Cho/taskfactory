@@ -17,6 +17,14 @@ use serde::{Deserialize, Deserializer};
 /// running hooks.
 const READ_ONLY: [&str; 3] = ["rc.gc=0", "rc.recurrence=0", "rc.hooks=0"];
 
+/// How the lines start in which `task` reports what it was started with, ahead of what is
+/// wrong.
+const OVERRIDE_REPORTS: [&str; 3] = [
+    "TASKRC override:",
+    "TASKDATA override:",
+    "Configuration override ",
+];
+
 #[cfg(windows)]
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
@@ -480,7 +488,12 @@ fn run(source: &Source, args: &[&str]) -> Result<Vec<u8>, Error> {
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr);
         let kind = source.failure(output.status.code(), &stderr);
-        let said = format!("{}\n{}", output.status, stderr.trim());
+        let reported: Vec<&str> = stderr
+            .trim()
+            .lines()
+            .filter(|line| !OVERRIDE_REPORTS.iter().any(|start| line.starts_with(start)))
+            .collect();
+        let said = format!("{}\n{}", output.status, reported.join("\n"));
         return Err(Error::new(kind, &source.program(), &said));
     }
     Ok(output.stdout)

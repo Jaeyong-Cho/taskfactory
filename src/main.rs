@@ -16,6 +16,10 @@ use taskfactory::refresh::{self, Config, ErrorKind, State};
 
 actions!(taskfactory, [Quit, Refresh]);
 
+/// At first. Fits a laptop screen, and the column widths are chosen to fit in it beside the
+/// detail panel.
+const WINDOW_SIZE: Size<Pixels> = size(px(1280.), px(720.));
+
 struct TableColumn {
     key: &'static str,
     name: &'static str,
@@ -28,43 +32,43 @@ const COLUMNS: [TableColumn; 7] = [
     TableColumn {
         key: "state",
         name: "상태",
-        width: 110.,
+        width: 105.,
         text: |task| task.state_label().into(),
     },
     TableColumn {
         key: "description",
         name: "설명",
-        width: 420.,
+        width: 240.,
         text: |task| task.description.clone(),
     },
     TableColumn {
         key: "project",
         name: "프로젝트",
-        width: 160.,
+        width: 105.,
         text: |task| task.project.clone(),
     },
     TableColumn {
         key: "tags",
         name: "태그",
-        width: 160.,
+        width: 105.,
         text: |task| task.tags.join(", "),
     },
     TableColumn {
         key: "priority",
         name: "우선순위",
-        width: 80.,
+        width: 70.,
         text: |task| task.priority.clone(),
     },
     TableColumn {
         key: "due",
         name: "마감",
-        width: 150.,
+        width: 140.,
         text: |task| task.due.map_or_else(String::new, detail::date_time),
     },
     TableColumn {
         key: "urgency",
         name: "Urgency",
-        width: 80.,
+        width: 70.,
         text: |task| format!("{:.1}", task.urgency),
     },
 ];
@@ -264,7 +268,11 @@ fn main() {
             ]);
             cx.on_action(|_: &Quit, cx| cx.quit());
             cx.set_quit_mode(QuitMode::LastWindowClosed);
-            gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+            let options = WindowOptions {
+                window_bounds: Some(WindowBounds::centered(None, WINDOW_SIZE, cx)),
+                ..Default::default()
+            };
+            gpui_kit::open_window(options, cx, |window, cx| {
                 let view = cx.new(|cx| Taskfactory::new(window, cx));
                 // Global, so that the key works wherever the focus is, or with none.
                 let target = view.clone();
