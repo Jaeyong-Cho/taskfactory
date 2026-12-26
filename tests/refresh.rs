@@ -450,6 +450,20 @@ fn says_what_each_dependency_is_even_when_it_is_not_listed() {
 }
 
 #[test]
+fn counts_the_finished_dependencies_as_progress() {
+    let fixture = Fixture::new();
+    fixture.add(&["open"]);
+    fixture.add(&["finished"]);
+    fixture.add(&["depends:1,2", "dependent"]);
+    fixture.task(&["2", "done"]);
+
+    let state = fixture.refresh();
+
+    assert_eq!(task(&state, "dependent").progress(), Some((1, 2)));
+    assert_eq!(task(&state, "open").progress(), None);
+}
+
+#[test]
 fn reads_the_dates_in_local_time() {
     let fixture = Fixture::new();
     fixture.add(&[

@@ -352,6 +352,13 @@ impl Task {
         matches!(self.status, Status::Completed)
     }
 
+    /// How many of its dependencies are finished and how many it has, or `None` without any.
+    pub fn progress(&self) -> Option<(usize, usize)> {
+        let total = self.dependencies.len();
+        let done = self.dependencies.iter().filter(|d| d.finished()).count();
+        (total > 0).then_some((done, total))
+    }
+
     /// How long it took, from its creation to its completion (`task done` erases `start`), or
     /// from its start to `now` while it is active. `None` for an open Task nobody has started.
     pub fn elapsed(&self, now: DateTime<Local>) -> Option<chrono::Duration> {
