@@ -1,20 +1,23 @@
 name: CI
 
 # The build takes up to 25 minutes, so it runs only for `release`. Run
-# `cargo test --release --locked` locally before merging into `main`.
+# `cargo test --release --locked` locally before merging into `develop`.
+# To release: raise the version in Cargo.toml on `develop`, then
+# `git push origin develop:release`.
 on:
   push:
-    branches: [main, release]
+    branches: [develop, release]
   pull_request:
   workflow_dispatch: # a full build of any branch, e.g. for a Windows exe
 
 permissions:
   contents: read
 
-# A newer push replaces the run for the same branch or PR.
+# A newer push replaces the run for the same branch or PR, except on `release`,
+# where a run may be half way through publishing.
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.ref != 'refs/heads/release' }}
 
 jobs:
   tickets:
@@ -24,8 +27,14 @@ jobs:
         with:
           fetch-depth: 0 # the check reads the commit history
       - run: scripts/ticket-gate.sh history
+      # Fail here rather than after the long build.
+      - if: github.ref == 'refs/heads/release'
+        run: scripts/release-check.sh
+        env:
+          GH_TOKEN: ${{ github.token }}
 
   build:
+    needs: tickets
     if: >-
       github.ref == 'refs/heads/release' || github.base_ref == 'release' ||
       github.event_name == 'workflow_dispatch'
@@ -53,3 +62,33 @@ jobs:
           name: taskfactory-windows
           path: target/release/taskfactory.exe
           if-no-files-found: error
+      # tar keeps the executable bit, which an artifact upload drops.
+      - if: runner.os == 'macOS'
+        run: tar -czf taskfactory-macos-arm64.tar.gz -C target/release taskfactory
+      - if: runner.os == 'macOS'
+        uses: actions/upload-artifact@v7
+        with:
+          name: taskfactory-macos
+          path: taskfactory-macos-arm64.tar.gz
+          if-no-files-found: error
+
+  publish:
+    if: github.ref == 'refs/heads/release'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0 # release-check compares with develop
+      - uses: actions/download-artifact@v7
+        with:
+          path: dist
+          merge-multiple: true
+      - run: |
+          version=$(scripts/release-check.sh)
+          mv dist/taskfactory.exe dist/taskfactory-windows-x64.exe
+          gh release create "v$version" dist/* --target "$GITHUB_SHA" --title "v$version" --generate-notes
+        env:
+          GH_TOKEN: ${{ github.token }}
