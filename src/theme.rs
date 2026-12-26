@@ -20,6 +20,7 @@ pub fn init(cx: &mut App) {
 /// What can color a row, the strongest first: Taskwarrior's `rule.precedence.color`.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Rule {
+    Completed,
     Active,
     Next,
     Overdue,
@@ -34,7 +35,9 @@ enum Rule {
 
 /// The first rule that holds for the Task. Unlike Taskwarrior, the weaker ones add nothing.
 fn rule(task: &Task, now: DateTime<Local>) -> Option<Rule> {
-    if task.start.is_some() {
+    if task.completed() {
+        Some(Rule::Completed)
+    } else if task.start.is_some() {
         Some(Rule::Active)
     } else if task.tags.iter().any(|tag| tag == "next") {
         Some(Rule::Next)
@@ -71,6 +74,7 @@ pub fn style_row(row: Stateful<Div>, task: &Task, cx: &App) -> Stateful<Div> {
     let warn: Hsla = rgb(0xf0e7cd).into();
     let error: Hsla = rgb(0xffdada).into();
     let (text, background, bold) = match rule {
+        Rule::Completed => (theme.muted_foreground, None, false),
         Rule::Active => (theme.primary, Some(warn), true),
         Rule::Next => (theme.primary, None, false),
         Rule::Overdue => (theme.red, Some(error), true),
@@ -94,10 +98,11 @@ pub fn style_row(row: Stateful<Div>, task: &Task, cx: &App) -> Stateful<Div> {
     }
 }
 
-/// Whether the Task is active, blocked, both or neither, as a colored dot.
+/// Whether the Task is completed, active, blocked, both of these or none, as a colored dot.
 pub fn state_dot(task: &Task) -> impl IntoElement {
     // Brighter than Token's text colors, which are too dark to tell apart in a dot.
     let color = match (task.active(), task.blocked) {
+        _ if task.completed() => rgb(0x3b82f6),
         (false, true) => rgb(0xe5484d),
         (true, true) => rgb(0xeab308),
         (true, false) => rgb(0x30a46c),
@@ -147,6 +152,11 @@ mod tests {
         use Rule::*;
         let cases = [
             (json!({}), false, None),
+            (
+                json!({"status": "completed", "due": hours(-1), "priority": "H"}),
+                false,
+                Some(Completed),
+            ),
             (json!({"start": hours(-1)}), false, Some(Active)),
             (json!({"tags": ["next"]}), false, Some(Next)),
             (json!({"due": hours(-1)}), false, Some(Overdue)),

@@ -7,7 +7,9 @@ mod theme;
 use std::time::Duration;
 
 use gpui_kit::component::{
-    ActiveTheme as _, SelectionKey, h_flex,
+    ActiveTheme as _, SelectionKey, Sizable as _,
+    button::Button,
+    h_flex,
     table::{Column, DataTable, TableDelegate, TableEvent, TableState},
     v_flex,
 };
@@ -79,6 +81,7 @@ const COLUMNS: [TableColumn; 7] = [
 ];
 
 struct TaskRows {
+    /// Those of the `State` that are not hidden.
     tasks: Vec<refresh::Task>,
     /// The column widths the user has set; empty until a column is resized.
     widths: Vec<Pixels>,
@@ -128,6 +131,7 @@ struct Taskfactory {
     config: Config,
     state: State,
     loading: bool,
+    hide_completed: bool,
     table: Entity<TableState<TaskRows>>,
 }
 
@@ -154,6 +158,7 @@ impl Taskfactory {
             config: config(),
             state: State::default(),
             loading: false,
+            hide_completed: false,
             table,
         };
         cx.observe_window_activation(window, |this, window, cx| {
@@ -179,16 +184,23 @@ impl Taskfactory {
         cx.spawn(async move |this, cx| {
             let state = work.await;
             this.update(cx, |this, cx| {
-                this.table.update(cx, |table, cx| {
-                    table.delegate_mut().tasks = state.tasks.clone();
-                    table.refresh(cx);
-                });
                 this.state = state;
                 this.loading = false;
-                cx.notify();
+                this.show_rows(cx);
             })
         })
         .detach();
+    }
+
+    /// Fills the table with the Tasks that are not hidden.
+    fn show_rows(&mut self, cx: &mut Context<Self>) {
+        let mut tasks = self.state.tasks.clone();
+        tasks.retain(|task| !(self.hide_completed && task.completed()));
+        self.table.update(cx, |table, cx| {
+            table.delegate_mut().tasks = tasks;
+            table.refresh(cx);
+        });
+        cx.notify();
     }
 }
 
@@ -210,7 +222,10 @@ fn config() -> Config {
 
 impl Render for Taskfactory {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let empty = self.state.tasks.is_empty();
+        let table = self.table.read(cx);
+        let rows = &table.delegate().tasks;
+        let empty = rows.is_empty();
+        let selected = table.selected_row().and_then(|row| rows.get(row));
         let error = self.state.error.as_ref().map(|error| {
             // Setup instructions, with nothing read yet to date.
             if error.kind == ErrorKind::NotConfigured {
@@ -229,11 +244,22 @@ impl Render for Taskfactory {
         } else {
             None
         };
-        let selected = self
-            .table
-            .read(cx)
-            .selected_row()
-            .and_then(|row| self.state.tasks.get(row));
+        let completed = self.state.tasks.iter().filter(|t| t.completed()).count();
+        let filter = (completed > 0).then(|| {
+            let action = if self.hide_completed {
+                "보기"
+            } else {
+                "숨기기"
+            };
+            Button::new("completed")
+                .outline()
+                .small()
+                .label(format!("완료된 Task {action} ({completed})"))
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.hide_completed = !this.hide_completed;
+                    this.show_rows(cx);
+                }))
+        });
         v_flex()
             .size_full()
             .p_2()
@@ -247,6 +273,7 @@ impl Render for Taskfactory {
                     .map(|name| format!("Context: {name}")),
             )
             .children(error)
+            .children(filter.map(|filter| h_flex().child(filter)))
             .children(notice)
             .when(!empty, |view| {
                 view.child(
