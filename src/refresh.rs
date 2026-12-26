@@ -351,6 +351,17 @@ impl Task {
         matches!(self.status, Status::Completed)
     }
 
+    /// How long it took, from its creation to its completion (`task done` erases `start`), or
+    /// from its start to `now` while it is active. `None` for an open Task nobody has started.
+    pub fn elapsed(&self, now: DateTime<Local>) -> Option<chrono::Duration> {
+        let (from, to) = if self.completed() {
+            (self.entry?, self.end?)
+        } else {
+            (self.start?, now)
+        };
+        Some((to - from).max(chrono::Duration::zero()))
+    }
+
     /// Whether it is completed, active, blocked, both of these or none, in words.
     pub fn state_label(&self) -> &'static str {
         if self.completed() {

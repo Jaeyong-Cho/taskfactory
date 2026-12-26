@@ -698,3 +698,27 @@ fn a_task_path_under_the_home_directory_is_found_on_this_computer() {
     assert_eq!(state.error, None);
     assert_eq!(uuids(&state), fixture.next());
 }
+
+#[test]
+fn counts_a_completed_task_from_creation_to_completion_and_an_active_one_from_its_start_to_now() {
+    let fixture = Fixture::new();
+    fixture.add(&["running"]);
+    fixture.add(&["entry:2027-01-02T09:00", "finished"]);
+    fixture.add(&["never started"]);
+    fixture.task(&["1", "modify", "start:2027-01-02T09:00"]);
+    fixture.task(&["2", "done", "end:2027-01-02T11:30"]);
+
+    let state = fixture.refresh();
+
+    let now = |hm: &str| {
+        use chrono::TimeZone as _;
+        let at =
+            chrono::NaiveDateTime::parse_from_str(&format!("2027-01-02T{hm}"), "%Y-%m-%dT%H:%M");
+        chrono::Local.from_local_datetime(&at.unwrap()).unwrap()
+    };
+    let minutes =
+        |name: &str, at: &str| task(&state, name).elapsed(now(at)).map(|d| d.num_minutes());
+    assert_eq!(minutes("running", "10:15"), Some(75));
+    assert_eq!(minutes("finished", "23:00"), Some(150));
+    assert_eq!(minutes("never started", "10:15"), None);
+}
