@@ -16,7 +16,7 @@ use gpui_kit::component::{
     TitleBar,
     button::{Button, ButtonVariants as _},
     h_flex,
-    input::{Input, InputEvent, InputState},
+    input::{Escape, Input, InputEvent, InputState},
     table::{Column, DataTable, TableDelegate, TableEvent, TableState},
     v_flex,
 };
@@ -196,9 +196,14 @@ impl Taskfactory {
         .detach();
         let search = cx.new(|cx| InputState::new(window, cx));
         cx.subscribe(&search, |this, search, event, cx| {
-            if matches!(event, InputEvent::Change) {
-                this.filter.search = search.read(cx).value().to_string();
-                this.show_rows(cx);
+            match event {
+                InputEvent::Change => {
+                    this.filter.search = search.read(cx).value().to_string();
+                    this.show_rows(cx);
+                }
+                // Folds or unfolds the search box.
+                InputEvent::Focus | InputEvent::Blur => cx.notify(),
+                _ => {}
             }
         })
         .detach();
@@ -347,7 +352,7 @@ fn config() -> Config {
 }
 
 impl Render for Taskfactory {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let table = self.table.read(cx);
         let rows = &table.delegate().tasks;
         let empty = rows.is_empty();
@@ -367,6 +372,8 @@ impl Render for Taskfactory {
             .then_some("보여줄 Task가 없습니다.");
         let completed = self.state.tasks.iter().filter(|t| t.completed()).count();
         let hiding = self.filter.hide_completed;
+        let searching =
+            !self.filter.search.is_empty() || self.search.focus_handle(cx).is_focused(window);
         // The icon shows what the table does now; the tooltip says what a click does.
         // Also the window's title bar. The detail panel, when shown, ends the window and holds
         // the Windows buttons, and the side panel holds the traffic lights.
@@ -418,18 +425,44 @@ impl Render for Taskfactory {
                     .text_color(cx.theme().muted_foreground)
                     .child("불러오는 중…")
             }))
-            .child(
-                Input::new(&self.search)
-                    .small()
-                    .aria_label("검색")
-                    .prefix(
-                        Icon::new(IconName::Search)
-                            .size_4()
-                            .text_color(cx.theme().muted_foreground),
+            // Off the detail panel, which would cut the focus ring.
+            .child(div().mr_2().child(if searching {
+                div()
+                    .id("search-box")
+                    .child(
+                        Input::new(&self.search)
+                            .small()
+                            .aria_label("검색")
+                            .prefix(
+                                Icon::new(IconName::Search)
+                                    .size_4()
+                                    .text_color(cx.theme().muted_foreground),
+                            )
+                            .cleanable(true)
+                            .w(px(220.)),
                     )
-                    .cleanable(true)
-                    .w(px(220.)),
-            );
+                    // Most of the window takes no focus, so a click there would leave an empty
+                    // box unfolded.
+                    .on_mouse_down_out(cx.listener(|this, _, window, cx| {
+                        if this.filter.search.is_empty() {
+                            this.table.focus_handle(cx).focus(window, cx);
+                        }
+                    }))
+                    .on_action(cx.listener(|this, _: &Escape, window, cx| {
+                        this.table.focus_handle(cx).focus(window, cx);
+                    }))
+                    .into_any_element()
+            } else {
+                Button::new("search")
+                    .ghost()
+                    .small()
+                    .icon(IconName::Search)
+                    .tooltip("검색")
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.search.focus_handle(cx).focus(window, cx);
+                    }))
+                    .into_any_element()
+            }));
         let weeks = (self.show_stats && self.state.refreshed_at.is_some())
             .then(|| taskfactory::stats::bucketed(&self.state.tasks, Local::now(), self.period));
         let picker = h_flex().gap_1().children(Period::ALL.map(|period| {
