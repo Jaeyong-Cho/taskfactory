@@ -34,7 +34,7 @@ pub fn panel(
     now: DateTime<Local>,
     cx: &Context<Taskfactory>,
 ) -> impl IntoElement {
-    let content = v_flex().size_full().gap_4().px_3().text_sm();
+    let content = v_flex().size_full().gap_4().px_3().pt_3().text_sm();
     // Each Task scrolls from its own top.
     let id = SharedString::from(task.map_or("detail", |task| &task.uuid).to_owned());
     let content = match task {
