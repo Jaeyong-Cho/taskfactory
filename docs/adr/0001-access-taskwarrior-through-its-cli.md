@@ -13,3 +13,5 @@ The app reads tasks by running the `task` command and parsing its JSON export, e
 - It writes to the database when it generates recurring tasks, unless run with `rc.gc=0 rc.recurrence=0`.
 - `task export next` keeps the report's `limit:page`, which truncates the list to 24 tasks without a terminal, unless `limit:0` is given.
 - It ignores the active context.
+
+`task export` cannot leave attributes out, and annotations make up most of its output. So the app exports only the tasks of the page it shows, and reads the order, dates, project and tags of all tasks from a text report whose column widths it fixes with `rc.` overrides.

@@ -1,6 +1,7 @@
 //! Runs the real `task` on a temporary database; Windows has no native `task`.
 #![cfg(unix)]
 
+use std::collections::HashSet;
 use std::fs;
 use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
@@ -9,7 +10,9 @@ use std::time::{Duration, Instant};
 
 use chrono::Local;
 use serde_json::Value;
-use taskfactory::refresh::{Config, ErrorKind, State, Task, refresh};
+use taskfactory::refresh::{
+    Config, ErrorKind, PAGE_SIZE, State, Summary, Task, find, page, refresh,
+};
 use tempfile::TempDir;
 
 /// A Source backed by a temporary database. Its `task` is a script that pins `TASKRC` and
@@ -105,6 +108,23 @@ impl Fixture {
     fn refresh(&self) -> State {
         refresh(State::default(), &self.config)
     }
+
+    /// Refreshes and loads every page, so every listed Task in full.
+    fn load(&self) -> Vec<Task> {
+        let state = self.refresh();
+        assert_eq!(state.error, None);
+        uuids(&state)
+            .chunks(PAGE_SIZE)
+            .flat_map(|uuids| page(&self.config, uuids, &state.blocking).unwrap())
+            .collect()
+    }
+
+    /// The UUID of the Task with this description.
+    fn uuid(&self, description: &str) -> String {
+        let tasks = database(self);
+        let task = tasks.iter().find(|task| task["description"] == description);
+        task.unwrap()["uuid"].as_str().unwrap().to_owned()
+    }
 }
 
 /// An executable shell script at `path`.
@@ -123,7 +143,11 @@ fn write_taskrc(root: &Path, extra: &str) {
 }
 
 fn uuids(state: &State) -> Vec<String> {
-    state.tasks.iter().map(|task| task.uuid.clone()).collect()
+    state
+        .summaries
+        .iter()
+        .map(|task| task.uuid.clone())
+        .collect()
 }
 
 #[test]
@@ -137,15 +161,15 @@ fn lists_every_task_that_next_lists_in_its_order() {
     fixture.task(&["1", "done"]);
 
     let mut state = fixture.refresh();
-    state.tasks.retain(|task| !task.completed());
+    state.summaries.retain(|task| !task.completed());
     let listed = uuids(&state);
 
     assert_eq!(listed.len(), 29);
     assert_eq!(listed, fixture.next());
 }
 
-fn descriptions(state: &State) -> Vec<&str> {
-    let tasks = state.tasks.iter();
+fn descriptions(tasks: &[Task]) -> Vec<&str> {
+    let tasks = tasks.iter();
     tasks.map(|task| task.description.as_str()).collect()
 }
 
@@ -159,12 +183,12 @@ fn lists_completed_tasks_after_the_open_ones_the_last_completed_first() {
     fixture.task(&["3", "done", "end:2026-01-02T09:00"]);
     fixture.task(&["4", "delete"]);
 
-    let state = fixture.refresh();
+    let tasks = fixture.load();
 
-    assert_eq!(descriptions(&state), ["open", "newer", "older"]);
-    let completed: Vec<bool> = state.tasks.iter().map(Task::completed).collect();
+    assert_eq!(descriptions(&tasks), ["open", "newer", "older"]);
+    let completed: Vec<bool> = tasks.iter().map(|task| task.summary.completed()).collect();
     assert_eq!(completed, [false, true, true]);
-    let end = task(&state, "older").end.expect("a time");
+    let end = task(&tasks, "older").summary.end.expect("a time");
     assert_eq!(end.format("%Y-%m-%d %H:%M").to_string(), "2026-01-01 09:00");
 }
 
@@ -178,8 +202,8 @@ fn the_context_narrows_completed_tasks_too() {
     fixture.task(&["context", "define", "ab", "+a or +b"]);
     fixture.task(&["context", "ab"]);
 
-    let state = fixture.refresh();
-    let mut listed = descriptions(&state);
+    let tasks = fixture.load();
+    let mut listed = descriptions(&tasks);
 
     listed.sort_unstable();
     assert_eq!(listed, ["also inside", "inside"]);
@@ -196,8 +220,8 @@ fn lists_a_completed_task_once_when_next_lists_it_as_well() {
     fixture.add(&["finished"]);
     fixture.task(&["2", "done"]);
 
-    let state = fixture.refresh();
-    let mut listed = descriptions(&state);
+    let tasks = fixture.load();
+    let mut listed = descriptions(&tasks);
 
     listed.sort_unstable();
     assert_eq!(listed, ["finished", "open"]);
@@ -263,12 +287,12 @@ fn reads_what_each_row_shows() {
     ]);
     fixture.add(&["bare"]);
 
-    let tasks = fixture.refresh().tasks;
+    let tasks = fixture.load();
 
     let full = &tasks[0];
     assert_eq!(full.description, "한글 설명");
-    assert_eq!(full.project, "home.garden");
-    assert_eq!(full.tags, ["outdoor", "spring"]);
+    assert_eq!(full.summary.project, "home.garden");
+    assert_eq!(full.summary.tags, ["outdoor", "spring"]);
     assert_eq!(full.priority, "H");
     // Typed as local time, so it reads back the same in any time zone.
     let due = full.due.unwrap().format("%Y-%m-%d %H:%M").to_string();
@@ -276,13 +300,15 @@ fn reads_what_each_row_shows() {
     assert!(full.urgency > tasks[1].urgency);
 
     let bare = &tasks[1];
-    assert_eq!((bare.project.as_str(), bare.priority.as_str()), ("", ""));
-    assert!(bare.tags.is_empty() && bare.due.is_none());
+    assert_eq!(
+        (bare.summary.project.as_str(), bare.priority.as_str()),
+        ("", "")
+    );
+    assert!(bare.summary.tags.is_empty() && bare.due.is_none());
 }
 
-fn task<'a>(state: &'a State, description: &str) -> &'a Task {
-    state
-        .tasks
+fn task<'a>(tasks: &'a [Task], description: &str) -> &'a Task {
+    tasks
         .iter()
         .find(|task| task.description == description)
         .unwrap()
@@ -302,11 +328,11 @@ fn marks_active_and_blocked_tasks() {
     fixture.add(&["depends:1", "finished early"]);
     fixture.task(&["finished early", "done"]);
 
-    let state = fixture.refresh();
+    let tasks = fixture.load();
 
     let marks = |description| {
-        let task = task(&state, description);
-        (task.active(), task.blocked)
+        let task = task(&tasks, description);
+        (task.summary.active(), task.blocked)
     };
     assert_eq!(marks("started"), (true, false));
     assert_eq!(marks("blocked"), (false, true));
@@ -330,9 +356,9 @@ fn marks_the_tasks_that_block_an_open_one() {
     fixture.task(&["finished early", "done"]);
     fixture.task(&["finished blocker", "done"]);
 
-    let state = fixture.refresh();
+    let tasks = fixture.load();
 
-    let blocking = |description| task(&state, description).blocking;
+    let blocking = |description| task(&tasks, description).blocking;
     assert!(blocking("blocker"));
     assert!(blocking("blocker of waiting"));
     assert!(!blocking("no longer needed"));
@@ -344,7 +370,7 @@ fn marks_the_tasks_that_block_an_open_one() {
 fn a_source_with_nothing_to_list_is_empty_without_an_error() {
     let state = Fixture::new().refresh();
 
-    assert!(state.tasks.is_empty());
+    assert!(state.summaries.is_empty());
     assert_eq!(state.error, None);
 }
 
@@ -434,9 +460,9 @@ fn reads_every_annotation_with_its_line_breaks() {
     fixture.task(&["1", "annotate", "--", body]);
     fixture.task(&["1", "annotate", "--", "comment"]);
 
-    let state = fixture.refresh();
+    let tasks = fixture.load();
 
-    let annotations = &task(&state, "annotated").annotations;
+    let annotations = &task(&tasks, "annotated").annotations;
     let added = annotations[0].entry.expect("a time");
     assert!((Local::now() - added).num_seconds().abs() < 60);
     let annotations: Vec<&str> = annotations
@@ -455,9 +481,9 @@ fn says_what_each_dependency_is_even_when_it_is_not_listed() {
     fixture.add(&["depends:1,2,3", "dependent"]);
     fixture.task(&["3", "done"]);
 
-    let state = fixture.refresh();
+    let tasks = fixture.load();
 
-    let mut dependencies: Vec<(&str, &str)> = task(&state, "dependent")
+    let mut dependencies: Vec<(&str, &str)> = task(&tasks, "dependent")
         .dependencies
         .iter()
         .map(|dependency| (dependency.description.as_str(), dependency.status.as_str()))
@@ -471,7 +497,7 @@ fn says_what_each_dependency_is_even_when_it_is_not_listed() {
             ("waiting", "pending"),
         ]
     );
-    assert!(task(&state, "listed").dependencies.is_empty());
+    assert!(task(&tasks, "listed").dependencies.is_empty());
 }
 
 #[test]
@@ -482,10 +508,10 @@ fn counts_the_finished_dependencies_as_progress() {
     fixture.add(&["depends:1,2", "dependent"]);
     fixture.task(&["2", "done"]);
 
-    let state = fixture.refresh();
+    let tasks = fixture.load();
 
-    assert_eq!(task(&state, "dependent").progress(), Some((1, 2)));
-    assert_eq!(task(&state, "open").progress(), None);
+    assert_eq!(task(&tasks, "dependent").progress(), Some((1, 2)));
+    assert_eq!(task(&tasks, "open").progress(), None);
 }
 
 #[test]
@@ -500,19 +526,25 @@ fn reads_the_dates_in_local_time() {
     fixture.task(&["1", "modify", "start:2027-01-02T09:00"]);
     fixture.add(&["wait:2020-01-05T12:00", "waited"]);
 
-    let state = fixture.refresh();
+    let tasks = fixture.load();
 
     let local = |date: Option<chrono::DateTime<chrono::Local>>| {
         date.map(|date| date.format("%Y-%m-%d %H:%M").to_string())
     };
-    let dated = task(&state, "dated");
-    assert_eq!(local(dated.entry).as_deref(), Some("2027-01-01 08:00"));
-    assert_eq!(local(dated.start).as_deref(), Some("2027-01-02 09:00"));
+    let dated = task(&tasks, "dated");
+    assert_eq!(
+        local(dated.summary.entry).as_deref(),
+        Some("2027-01-01 08:00")
+    );
+    assert_eq!(
+        local(dated.summary.start).as_deref(),
+        Some("2027-01-02 09:00")
+    );
     assert_eq!(local(dated.scheduled).as_deref(), Some("2027-01-03 10:00"));
     assert_eq!(local(dated.until).as_deref(), Some("2099-01-04 11:00"));
     assert!(dated.modified.is_some());
     assert_eq!(dated.wait, None);
-    let waited = task(&state, "waited");
+    let waited = task(&tasks, "waited");
     assert_eq!(local(waited.wait).as_deref(), Some("2020-01-05 12:00"));
 }
 
@@ -540,18 +572,18 @@ fn a_context_change_shows_at_the_next_refresh() {
     fixture.task(&["context", "define", "a", "+a"]);
     fixture.task(&["context", "define", "b", "+b"]);
     let off = fixture.refresh();
-    assert_eq!((off.context.as_deref(), off.tasks.len()), (None, 2));
+    assert_eq!((off.context.as_deref(), off.summaries.len()), (None, 2));
 
     for (name, description) in [("a", "first"), ("b", "second")] {
         fixture.task(&["context", name]);
         let state = refresh(off.clone(), &fixture.config);
         assert_eq!(state.context.as_deref(), Some(name));
-        assert_eq!(uuids(&state), [task(&off, description).uuid.clone()]);
+        assert_eq!(uuids(&state), [fixture.uuid(description)]);
     }
 
     fixture.task(&["context", "none"]);
     let state = fixture.refresh();
-    assert_eq!((state.context, state.tasks.len()), (None, 2));
+    assert_eq!((state.context, state.summaries.len()), (None, 2));
 }
 
 /// `task` before 2.6 stored a Context as `context.<name>`, without `.read`.
@@ -620,7 +652,7 @@ fn a_context_filter_and_a_task_path_survive_the_remote_shell() {
 
     assert_eq!(state.error, None);
     assert_eq!(state.context.as_deref(), Some("chores"));
-    assert_eq!(state.tasks.len(), 2);
+    assert_eq!(state.summaries.len(), 2);
     assert_eq!(uuids(&state), fixture.next());
 }
 
@@ -747,7 +779,7 @@ fn counts_a_completed_task_from_creation_to_completion_and_an_active_one_from_it
     fixture.task(&["1", "modify", "start:2027-01-02T09:00"]);
     fixture.task(&["2", "done", "end:2027-01-02T11:30"]);
 
-    let state = fixture.refresh();
+    let tasks = fixture.load();
 
     let now = |hm: &str| {
         use chrono::TimeZone as _;
@@ -755,9 +787,216 @@ fn counts_a_completed_task_from_creation_to_completion_and_an_active_one_from_it
             chrono::NaiveDateTime::parse_from_str(&format!("2027-01-02T{hm}"), "%Y-%m-%dT%H:%M");
         chrono::Local.from_local_datetime(&at.unwrap()).unwrap()
     };
-    let minutes =
-        |name: &str, at: &str| task(&state, name).elapsed(now(at)).map(|d| d.num_minutes());
+    let minutes = |name: &str, at: &str| {
+        task(&tasks, name)
+            .summary
+            .elapsed(now(at))
+            .map(|d| d.num_minutes())
+    };
     assert_eq!(minutes("running", "10:15"), Some(75));
     assert_eq!(minutes("finished", "23:00"), Some(150));
     assert_eq!(minutes("never started", "10:15"), None);
+}
+
+fn summary<'a>(state: &'a State, uuid: &str) -> &'a Summary {
+    state
+        .summaries
+        .iter()
+        .find(|task| task.uuid == uuid)
+        .unwrap()
+}
+
+#[test]
+fn reads_a_summary_whatever_its_project_and_tags_look_like() {
+    let fixture = Fixture::new();
+    // Settings of the user's that would move the report's columns.
+    write_taskrc(fixture.dir.path(), "row.padding=2\nindent.report=3\n");
+    let long_project = format!("{} 끝", "아주긴프로젝트".repeat(30));
+    let long_tags: Vec<String> = (0..12)
+        .map(|i| format!("very_long_tag_name_{i:02}"))
+        .collect();
+    fixture.add(&["project:집 안  일", "+하나", "+two", "+three", "spaced"]);
+    let project = format!("project:{long_project}");
+    let tags: Vec<String> = long_tags.iter().map(|tag| format!("+{tag}")).collect();
+    let mut long = vec![project.as_str()];
+    long.extend(tags.iter().map(String::as_str));
+    long.push("long");
+    fixture.add(&long);
+    fixture.add(&["bare"]);
+
+    let state = fixture.refresh();
+
+    assert_eq!(state.error, None);
+    let spaced = summary(&state, &fixture.uuid("spaced"));
+    assert_eq!(spaced.project, "집 안  일");
+    let mut tags = spaced.tags.clone();
+    tags.sort_unstable();
+    assert_eq!(tags, ["three", "two", "하나"]);
+    let long = summary(&state, &fixture.uuid("long"));
+    assert_eq!(long.project, long_project);
+    assert_eq!(long.tags, long_tags);
+    let bare = summary(&state, &fixture.uuid("bare"));
+    assert_eq!(bare.project, "");
+    assert!(bare.tags.is_empty());
+    assert!(bare.entry.is_some() && bare.start.is_none() && bare.end.is_none());
+    assert!(!bare.active() && !bare.completed());
+}
+
+#[test]
+fn reads_past_the_blank_lines_of_a_sort_with_a_break() {
+    let fixture = Fixture::new();
+    write_taskrc(fixture.dir.path(), "report.next.sort=project+/\n");
+    for project in ["project:a", "project:b", "project:c"] {
+        fixture.add(&[project, "task"]);
+    }
+
+    let state = fixture.refresh();
+
+    assert_eq!(state.error, None);
+    let projects: Vec<&str> = state.summaries.iter().map(|t| t.project.as_str()).collect();
+    assert_eq!(projects, ["a", "b", "c"]);
+}
+
+#[test]
+fn a_report_that_fails_with_a_reason_is_not_taken_for_an_empty_one() {
+    let fixture = Fixture::new();
+    write_taskrc(fixture.dir.path(), "report.next.filter=(\n");
+
+    let error = fixture.refresh().error.expect("an error");
+
+    assert_eq!(error.kind, ErrorKind::Other);
+}
+
+#[test]
+fn a_page_holds_only_the_requested_tasks_in_the_requested_order() {
+    let fixture = Fixture::new();
+    for description in ["first", "second", "third"] {
+        fixture.add(&[description]);
+    }
+    let gone = "00000000-0000-0000-0000-000000000000".to_owned();
+    let asked = [fixture.uuid("third"), gone, fixture.uuid("first")];
+
+    let tasks = page(&fixture.config, &asked, &HashSet::new()).unwrap();
+
+    assert_eq!(descriptions(&tasks), ["third", "first"]);
+}
+
+#[test]
+fn a_page_of_nothing_runs_nothing() {
+    let mut fixture = Fixture::new();
+    fixture.config.local_task = Some(fixture.dir.path().join("missing"));
+
+    let tasks = page(&fixture.config, &[], &HashSet::new()).unwrap();
+
+    assert!(tasks.is_empty());
+}
+
+#[test]
+fn finds_a_title_or_an_annotation_literally_ignoring_case() {
+    let fixture = Fixture::new();
+    for description in [
+        "Water the Garden",
+        "it's here",
+        "say \"hi\" now",
+        "call (urgent",
+        "this or that",
+        "annotated",
+        "plain",
+    ] {
+        fixture.add(&["--", description]);
+    }
+    // `add` reads a backslash as an escape, so this one is imported as it is.
+    let file = fixture.dir.path().join("import.json");
+    fs::write(
+        &file,
+        r#"[{"description":"back\\slash","status":"pending"}]"#,
+    )
+    .unwrap();
+    fixture.task(&["import", file.to_str().unwrap()]);
+    let annotated = fixture.uuid("annotated");
+    fixture.task(&[&annotated, "annotate", "--", "Ask the GARDENER"]);
+
+    for (text, expected) in [
+        ("gARDEN", &["Water the Garden", "annotated"][..]),
+        ("it's", &["it's here"]),
+        // Quotes around the whole text would be stripped by `task`.
+        ("say \"hi", &["say \"hi\" now"]),
+        ("(urg", &["call (urgent"]),
+        ("k\\s", &["back\\slash"]),
+        (" or ", &["this or that"]),
+        ("no such text", &[]),
+    ] {
+        let expected: HashSet<String> = expected.iter().map(|d| fixture.uuid(d)).collect();
+
+        assert_eq!(find(&fixture.config, text).unwrap(), expected, "{text}");
+    }
+}
+
+#[test]
+fn a_searched_text_survives_the_remote_shell() {
+    let mut fixture = Fixture::new();
+    fixture.add(&["--", "it's \"two words\" $HOME"]);
+    fixture.add(&["other"]);
+    let expected = HashSet::from([fixture.uuid("it's \"two words\" $HOME")]);
+    fixture.over_ssh("host");
+
+    let found = find(&fixture.config, "it's \"two words\" $HOME").unwrap();
+
+    assert_eq!(found, expected);
+}
+
+#[test]
+fn no_run_exports_without_naming_tasks() {
+    let mut fixture = Fixture::new();
+    fixture.add(&["first"]);
+    fixture.add(&["depends:1", "second"]);
+    let log = fixture.dir.path().join("task-args");
+    let recorder = fixture.dir.path().join("recorder");
+    write_script(
+        &recorder,
+        &format!(
+            "echo \"$*\" >> '{}'\nexec '{}' \"$@\"",
+            log.display(),
+            fixture.program.display()
+        ),
+    );
+    fixture.config.local_task = Some(recorder);
+    let second = fixture.uuid("second");
+
+    let state = fixture.refresh();
+    let tasks = page(
+        &fixture.config,
+        std::slice::from_ref(&second),
+        &state.blocking,
+    )
+    .unwrap();
+
+    assert_eq!(descriptions(&tasks), ["second"]);
+    assert!(tasks[0].blocked);
+    let log = fs::read_to_string(log).unwrap();
+    let exports: Vec<Vec<&str>> = log
+        .lines()
+        .map(|line| line.split(' ').collect::<Vec<_>>())
+        .filter(|args| args.contains(&"export"))
+        .collect();
+    // The page, then its dependency.
+    assert_eq!(exports.len(), 2, "{log}");
+    for args in exports {
+        let named = &args[args.len() - 2];
+        assert_eq!(named.len(), 36, "{log}");
+    }
+}
+
+#[test]
+fn an_empty_source_is_no_error_when_ssh_prints_a_warning() {
+    let mut fixture = Fixture::new();
+    fixture.over_ssh("host");
+    fixture.stand_in_for_ssh(
+        "echo 'WARNING: a banner' >&2\nwhile [ \"$1\" != -- ]; do shift; done\nshift 2\nexec sh -c \"$*\"",
+    );
+
+    let state = fixture.refresh();
+
+    assert_eq!(state.error, None);
+    assert!(state.summaries.is_empty());
 }

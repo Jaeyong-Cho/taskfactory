@@ -1,10 +1,12 @@
+use std::collections::HashSet;
+
 use serde_json::{Value, json};
 use taskfactory::filter::Filter;
-use taskfactory::refresh::Task;
+use taskfactory::refresh::Summary;
 
-fn task(fields: Value) -> Task {
+fn task(fields: Value) -> Summary {
     let mut json = json!({
-        "uuid": "u", "description": "d", "status": "pending", "urgency": 0.0,
+        "uuid": "u", "status": "pending",
     });
     json.as_object_mut()
         .unwrap()
@@ -131,9 +133,11 @@ fn a_selection_that_is_no_longer_listed_is_cleared() {
 }
 
 #[test]
-fn a_search_matches_the_title_an_annotation_the_project_or_a_tag_ignoring_case() {
+fn a_search_matches_a_task_the_source_found_or_its_project_or_a_tag_ignoring_case() {
     let filter = Filter {
         search: "GARD".into(),
+        // By its title or an annotation.
+        found: HashSet::from(["matched".into()]),
         ..Filter::default()
     };
     for (fields, shown) in [
@@ -142,21 +146,8 @@ fn a_search_matches_the_title_an_annotation_the_project_or_a_tag_ignoring_case()
             json!({"project": "home", "tags": ["backyard", "Garden"]}),
             true,
         ),
-        (json!({"description": "Water the garden"}), true),
-        (
-            json!({"annotations": [
-                {"description": "first"},
-                {"description": "## Plan\nCall the Gardener"},
-            ]}),
-            true,
-        ),
-        (
-            json!({
-                "project": "home", "tags": ["next"], "description": "Cook",
-                "annotations": [{"description": "Buy rice"}],
-            }),
-            false,
-        ),
+        (json!({"uuid": "matched"}), true),
+        (json!({"project": "home", "tags": ["next"]}), false),
         (json!({}), false),
     ] {
         assert_eq!(filter.shows(&task(fields.clone())), shown, "{fields}");
