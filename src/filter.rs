@@ -9,6 +9,8 @@ pub struct Filter {
     pub hide_completed: bool,
     pub project: Option<String>,
     pub tag: Option<String>,
+    /// Text that a Task's project or one of its tags must contain, ignoring case.
+    pub search: String,
 }
 
 impl Filter {
@@ -20,6 +22,7 @@ impl Filter {
                     .is_some_and(|rest| rest.is_empty() || rest.starts_with('.'))
             })
             && self.tag.as_ref().is_none_or(|tag| task.tags.contains(tag))
+            && self.searched(task)
     }
 
     /// Every project and ancestor of one, each followed by its subprojects, with the number of
@@ -65,6 +68,14 @@ impl Filter {
         };
         self.project = self.project.take().filter(|p| listed(projects, p));
         self.tag = self.tag.take().filter(|t| listed(tags, t));
+    }
+
+    fn searched(&self, task: &Task) -> bool {
+        let search = self.search.to_lowercase();
+        search.is_empty()
+            || std::iter::once(&task.project)
+                .chain(&task.tags)
+                .any(|name| name.to_lowercase().contains(&search))
     }
 
     /// Whether the Task counts toward the lists.

@@ -14,6 +14,7 @@ use gpui_kit::component::{
     ActiveTheme as _, Disableable as _, Selectable as _, SelectionKey, Sizable as _,
     button::{Button, ButtonVariants as _},
     h_flex,
+    input::{Input, InputEvent, InputState},
     table::{Column, DataTable, TableDelegate, TableEvent, TableState},
     v_flex,
 };
@@ -157,6 +158,7 @@ struct Taskfactory {
     /// Of the detail panel, until the user drags its edge.
     detail_width: Pixels,
     table: Entity<TableState<TaskRows>>,
+    search: Entity<InputState>,
 }
 
 impl Taskfactory {
@@ -178,6 +180,14 @@ impl Taskfactory {
             }
         })
         .detach();
+        let search = cx.new(|cx| InputState::new(window, cx).placeholder("프로젝트, 태그 검색"));
+        cx.subscribe(&search, |this, search, event, cx| {
+            if matches!(event, InputEvent::Change) {
+                this.filter.search = search.read(cx).value().to_string();
+                this.show_rows(cx);
+            }
+        })
+        .detach();
         let mut this = Self {
             config: config(),
             state: State::default(),
@@ -189,6 +199,7 @@ impl Taskfactory {
             side_width: px(sidebar::DEFAULT_WIDTH),
             detail_width: px(detail::DEFAULT_WIDTH),
             table,
+            search,
         };
         cx.observe_window_activation(window, |this, window, cx| {
             if window.is_window_active() {
@@ -315,7 +326,9 @@ impl Render for Taskfactory {
                         this.filter.hide_completed = !this.filter.hide_completed;
                         this.show_rows(cx);
                     })),
-            );
+            )
+            .child(div().flex_1())
+            .child(Input::new(&self.search).small().cleanable(true).w(px(220.)));
         let main = v_flex().flex_1().min_w_0().child(toolbar).child(
             v_flex()
                 .flex_1()

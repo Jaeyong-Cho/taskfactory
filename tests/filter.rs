@@ -129,3 +129,23 @@ fn a_selection_that_is_no_longer_listed_is_cleared() {
     filter.prune(&[], &[]);
     assert_eq!(filter.project, None);
 }
+
+#[test]
+fn a_search_matches_the_project_or_a_tag_ignoring_case() {
+    let filter = Filter {
+        search: "GARD".into(),
+        ..Filter::default()
+    };
+    for (fields, shown) in [
+        (json!({"project": "home.garden"}), true),
+        (
+            json!({"project": "home", "tags": ["backyard", "Garden"]}),
+            true,
+        ),
+        (json!({"project": "home", "tags": ["next"]}), false),
+        (json!({}), false),
+    ] {
+        assert_eq!(filter.shows(&task(fields.clone())), shown, "{fields}");
+    }
+    assert!(Filter::default().shows(&task(json!({}))));
+}
