@@ -43,7 +43,7 @@ const COLUMNS: [TableColumn; 8] = [
         key: "state",
         name: "상태",
         width: 80.,
-        cell: |task, _| theme::state_dot(task).into_any_element(),
+        cell: |task, _| theme::state_circle(task).into_any_element(),
     },
     TableColumn {
         key: "elapsed",
