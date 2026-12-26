@@ -1,9 +1,11 @@
 // Release builds on Windows open no console window behind the app.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod detail;
+
 use gpui_kit::component::{
-    ActiveTheme as _,
-    table::{Column, DataTable, TableDelegate, TableState},
+    ActiveTheme as _, SelectionKey, h_flex,
+    table::{Column, DataTable, TableDelegate, TableEvent, TableState},
     v_flex,
 };
 use gpui_kit::prelude::FluentBuilder as _;
@@ -12,7 +14,11 @@ use taskfactory::refresh::{self, Source, State};
 
 actions!(taskfactory, [Quit, Refresh]);
 
-struct TaskRows(Vec<refresh::Task>);
+struct TaskRows {
+    tasks: Vec<refresh::Task>,
+    /// The column widths the user has set; empty until a column is resized.
+    widths: Vec<Pixels>,
+}
 
 impl TableDelegate for TaskRows {
     fn columns_count(&self, _: &App) -> usize {
@@ -20,7 +26,7 @@ impl TableDelegate for TaskRows {
     }
 
     fn rows_count(&self, _: &App) -> usize {
-        self.0.len()
+        self.tasks.len()
     }
 
     fn column(&self, col: usize, _: &App) -> Column {
@@ -33,7 +39,13 @@ impl TableDelegate for TaskRows {
             ("due", "마감", 150.),
             ("urgency", "Urgency", 80.),
         ][col];
-        Column::new(key, name).width(px(width))
+        let width = self.widths.get(col).copied().unwrap_or(px(width));
+        Column::new(key, name).width(width)
+    }
+
+    /// Keeps the selection on its Task when a refresh reorders the rows.
+    fn row_key(&self, row: usize, _: &App) -> Option<SelectionKey> {
+        Some(SharedString::from(self.tasks[row].uuid.clone()).into())
     }
 
     fn render_td(
@@ -43,7 +55,7 @@ impl TableDelegate for TaskRows {
         _: &mut Window,
         _: &mut Context<TableState<Self>>,
     ) -> impl IntoElement {
-        let task = &self.0[row];
+        let task = &self.tasks[row];
         div().child(match col {
             0 => match (task.active(), task.blocked) {
                 (true, true) => "진행 중, 막힘".into(),
@@ -72,13 +84,29 @@ struct Taskfactory {
 
 impl Taskfactory {
     fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let rows = TaskRows {
+            tasks: Vec::new(),
+            widths: Vec::new(),
+        };
+        let table = cx.new(|cx| TableState::new(rows, window, cx));
+        // Focused from the start, so that the arrow keys select rows right away.
+        table.focus_handle(cx).focus(window, cx);
+        // Redraws the detail panel when the selection moves.
+        cx.observe(&table, |_, _, cx| cx.notify()).detach();
+        // A refresh asks for the columns again, so their widths are kept here.
+        cx.subscribe(&table, |_, table, event, cx| {
+            if let TableEvent::ColumnWidthsChanged(widths) = event {
+                table.update(cx, |table, _| table.delegate_mut().widths = widths.clone());
+            }
+        })
+        .detach();
         let mut this = Self {
             source: Source {
                 task: "task".into(),
             },
             state: State::default(),
             loading: false,
-            table: cx.new(|cx| TableState::new(TaskRows(Vec::new()), window, cx)),
+            table,
         };
         cx.observe_window_activation(window, |this, window, cx| {
             if window.is_window_active() {
@@ -104,7 +132,7 @@ impl Taskfactory {
             let state = work.await;
             this.update(cx, |this, cx| {
                 this.table.update(cx, |table, cx| {
-                    table.delegate_mut().0 = state.tasks.clone();
+                    table.delegate_mut().tasks = state.tasks.clone();
                     table.refresh(cx);
                 });
                 this.state = state;
@@ -133,6 +161,11 @@ impl Render for Taskfactory {
         } else {
             None
         };
+        let selected = self
+            .table
+            .read(cx)
+            .selected_row()
+            .and_then(|row| self.state.tasks.get(row));
         v_flex()
             .size_full()
             .p_2()
@@ -148,7 +181,14 @@ impl Render for Taskfactory {
             .children(error)
             .children(notice)
             .when(!empty, |view| {
-                view.child(div().flex_1().min_h_0().child(DataTable::new(&self.table)))
+                view.child(
+                    h_flex()
+                        .flex_1()
+                        .min_h_0()
+                        .items_stretch()
+                        .child(div().flex_1().min_w_0().child(DataTable::new(&self.table)))
+                        .child(detail::panel(selected, cx)),
+                )
             })
     }
 }
