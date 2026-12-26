@@ -164,8 +164,8 @@ struct Taskfactory {
     /// The projects and tags of the `State` to pick from, with their Task counts.
     projects: Vec<(String, usize)>,
     tags: Vec<(String, usize)>,
-    /// The folded folders of the side panel, by key.
-    folded: HashSet<String>,
+    /// The unfolded folders of the side panel, by key. All start folded.
+    unfolded: HashSet<String>,
     /// Of the side panel, until the user drags its edge.
     side_width: Pixels,
     /// Of the detail panel, until the user drags its edge.
@@ -214,7 +214,7 @@ impl Taskfactory {
             period: Period::Day,
             projects: Vec::new(),
             tags: Vec::new(),
-            folded: HashSet::new(),
+            unfolded: HashSet::new(),
             side_width: px(sidebar::DEFAULT_WIDTH),
             detail_width: px(detail::DEFAULT_WIDTH),
             table,
