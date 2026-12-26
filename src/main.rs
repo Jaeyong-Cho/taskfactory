@@ -1,6 +1,7 @@
 // Release builds on Windows open no console window behind the app.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod attachment;
 mod detail;
 mod graphs;
 mod sidebar;
@@ -192,10 +193,12 @@ struct Taskfactory {
     selecting: Option<String>,
     /// Of the page on its way. Replacing it cancels the older load.
     page_load: Option<Task<()>>,
-    /// Why the last page or search failed.
+    /// Why the last page, search or file failed.
     page_error: Option<refresh::Error>,
     /// Of the search on its way. Replacing it cancels the older one.
     search_load: Option<Task<()>>,
+    /// Of the file to open on its way. Replacing it cancels the older one.
+    file_load: Option<Task<()>>,
 }
 
 impl Taskfactory {
@@ -252,6 +255,7 @@ impl Taskfactory {
             page_load: None,
             page_error: None,
             search_load: None,
+            file_load: None,
         };
         cx.observe_window_activation(window, |this, window, cx| {
             if window.is_window_active() {
@@ -294,6 +298,7 @@ impl Taskfactory {
             this.update(cx, |this, cx| {
                 this.state = state;
                 this.loading = false;
+                attachment::retry_failed(cx);
                 // The search may have changed while this one ran.
                 if this.filter.search == search {
                     match found {
@@ -349,6 +354,26 @@ impl Taskfactory {
                         cx.notify();
                     }
                 }
+            });
+        }));
+    }
+
+    /// Opens a file of the Source's computer in the system's viewer.
+    fn open_file(&mut self, path: String, cx: &mut Context<Self>) {
+        self.page_error = None;
+        cx.notify();
+        let config = self.config.clone();
+        let work = cx.background_spawn(async move { refresh::file(&config, &path) });
+        self.file_load = Some(cx.spawn(async move |this, cx| {
+            let file = work.await;
+            // Fails only once the window is gone.
+            let _ = this.update(cx, |this, cx| {
+                this.file_load = None;
+                match file {
+                    Ok(file) => cx.open_with_system(&file),
+                    Err(error) => this.page_error = Some(error),
+                }
+                cx.notify();
             });
         }));
     }
@@ -570,6 +595,9 @@ fn config() -> Config {
         local_task: (!cfg!(windows)).then(|| "task".into()),
         home: dirs::home_dir(),
         ssh: "ssh".into(),
+        copies: dirs::cache_dir()
+            .unwrap_or_else(std::env::temp_dir)
+            .join("taskfactory"),
         timeout: Duration::from_secs(30),
     }
 }
@@ -622,7 +650,10 @@ impl Render for Taskfactory {
         let hiding = self.filter.hide_completed;
         let searching = !self.search.read(cx).value().is_empty()
             || self.search.focus_handle(cx).is_focused(window);
-        let loading = self.loading || self.page_load.is_some() || self.search_load.is_some();
+        let loading = self.loading
+            || self.page_load.is_some()
+            || self.search_load.is_some()
+            || self.file_load.is_some();
         // The icon shows what the table does now; the tooltip says what a click does.
         // Also the window's title bar. The detail panel, when shown, ends the window and holds
         // the Windows buttons, and the side panel holds the traffic lights.
@@ -760,6 +791,7 @@ impl Render for Taskfactory {
                 self.previous(cx),
                 self.detail_width,
                 Local::now(),
+                &self.config,
                 cx,
             )
         });

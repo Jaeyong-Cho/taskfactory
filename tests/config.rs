@@ -18,6 +18,7 @@ fn config(dir: &TempDir, text: Option<&str>) -> Config {
         local_task: None,
         home: None,
         ssh: dir.path().join("no-ssh"),
+        copies: dir.path().join("copies"),
         timeout: Duration::from_secs(5),
     }
 }

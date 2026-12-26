@@ -1,9 +1,10 @@
-//! Reads the Tasks of a Source. Independent of GPUI.
+//! Reads the Tasks of a Source and the files they name. Independent of GPUI.
 
 use std::cmp::Reverse;
 use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::fs;
+use std::hash::{DefaultHasher, Hash, Hasher as _};
 use std::io::{self, Read};
 use std::path::PathBuf;
 use std::process::{Child, Command, Output, Stdio};
@@ -57,7 +58,7 @@ host = "my-server"       # `~/.ssh/config`의 호스트 별칭 또는 user@주�
 task = "/usr/bin/task"   # 원격의 `task` 경로. 생략하면 `task`"#;
 
 /// Where to learn which Source to read. The file is read anew at every refresh.
-#[derive(Clone)]
+#[derive(Clone, PartialEq, Eq, Hash)]
 pub struct Config {
     /// The TOML file that chooses the Source.
     pub file: PathBuf,
@@ -68,6 +69,8 @@ pub struct Config {
     pub home: Option<PathBuf>,
     /// The `ssh` program.
     pub ssh: PathBuf,
+    /// The directory for the copies of an SSH host's files.
+    pub copies: PathBuf,
     /// How long one run of `ssh` or `task` may take.
     pub timeout: Duration,
 }
@@ -94,6 +97,15 @@ fn quote(word: &str) -> String {
     format!("'{}'", word.replace('\'', r"'\''"))
 }
 
+/// The path as a word of a POSIX shell command. The shell expands `~` only if it is left
+/// unquoted.
+fn quote_path(path: &str) -> String {
+    match path.strip_prefix("~/") {
+        Some(rest) => format!("~/{}", quote(rest)),
+        None => quote(path),
+    }
+}
+
 /// The Taskwarrior installation whose Tasks are shown.
 struct Source {
     /// The `task` program, on the host if there is one.
@@ -105,6 +117,17 @@ struct Source {
 struct Ssh {
     program: PathBuf,
     host: String,
+}
+
+impl Ssh {
+    /// Has the host's shell run `line`.
+    fn command(&self, line: &str) -> Command {
+        let mut command = Command::new(&self.program);
+        // No password prompt to wait at, and no terminal.
+        command.args(["-T", "-n", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10"]);
+        command.args(["--", &self.host, line]);
+        command
+    }
 }
 
 impl Source {
@@ -151,21 +174,11 @@ impl Source {
             return command;
         };
         // `ssh` hands the remote shell one line, so each word is quoted for it.
-        let task = self.task.to_string_lossy();
-        // The remote shell expands `~` only if it is left unquoted.
-        let program = match task.strip_prefix("~/") {
-            Some(rest) => format!("~/{}", quote(rest)),
-            None => quote(&task),
-        };
-        let remote: Vec<String> = [program]
+        let remote: Vec<String> = [quote_path(&self.task.to_string_lossy())]
             .into_iter()
             .chain(READ_ONLY.into_iter().chain(args.iter().copied()).map(quote))
             .collect();
-        let mut command = Command::new(&ssh.program);
-        // No password prompt to wait at, and no terminal.
-        command.args(["-T", "-n", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10"]);
-        command.args(["--", &ssh.host, &remote.join(" ")]);
-        command
+        ssh.command(&remote.join(" "))
     }
 
     /// Why the program ran and failed.
@@ -236,6 +249,8 @@ pub enum ErrorKind {
     /// There is no configuration file and no `task` on this computer.
     NotConfigured,
     BadConfig,
+    /// A file that a Task names cannot be read.
+    File,
     Other,
 }
 
@@ -271,6 +286,7 @@ impl fmt::Display for Error {
                 "SSH 호스트가 설정되지 않았습니다. 아래 설정 파일을 만든 뒤 갱신하세요(Ctrl+R)."
             }
             ErrorKind::BadConfig => "설정 파일이 잘못되었습니다.",
+            ErrorKind::File => "파일을 읽을 수 없습니다.",
             ErrorKind::Other => "`task` 실행에 실패했습니다.",
         };
         write!(f, "{summary}\n{}", self.detail)
@@ -670,6 +686,46 @@ fn export(source: &Source, args: &[&str]) -> Result<Vec<Task>, Error> {
         .map_err(|error| Error::new(ErrorKind::BadOutput, &source.program(), &error))
 }
 
+/// Where on this computer to read the file at `path` on the Source's computer. A file of an SSH
+/// host is copied here anew.
+pub fn file(config: &Config, path: &str) -> Result<PathBuf, Error> {
+    let source = Source::of(config)?;
+    let Some(ssh) = &source.ssh else {
+        let local = config.expand(path);
+        return match fs::metadata(&local) {
+            Ok(_) => Ok(local),
+            Err(error) => Err(Error::new(ErrorKind::File, path, &error)),
+        };
+    };
+    let subject = format!("{}: {path}", ssh.host);
+    let command = ssh.command(&format!("cat {}", quote_path(path)));
+    let output = execute(&source, command, &subject)?;
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        // Any other status is that of `cat`.
+        let kind = match output.status.code() {
+            Some(255) => source.failure(Some(255), &stderr),
+            _ => ErrorKind::File,
+        };
+        return Err(Error::new(kind, &subject, &stderr.trim()));
+    }
+    // Files of the same name in different directories stay apart.
+    let mut hasher = DefaultHasher::new();
+    (&ssh.host, path).hash(&mut hasher);
+    let directory = config.copies.join(format!("{:016x}", hasher.finish()));
+    // Windows allows fewer characters in a name.
+    let name = path
+        .rsplit('/')
+        .next()
+        .unwrap_or(path)
+        .replace(|c: char| c.is_control() || r#"<>:"\|?*"#.contains(c), "_");
+    let copy = directory.join(name);
+    fs::create_dir_all(&directory)
+        .and_then(|()| fs::write(&copy, output.stdout))
+        .map_err(|error| Error::new(ErrorKind::File, &copy.display().to_string(), &error))?;
+    Ok(copy)
+}
+
 /// Runs `task` without letting it change anything and returns what it printed.
 fn run(source: &Source, args: &[&str]) -> Result<Vec<u8>, Error> {
     succeeded(source, output(source, args)?)
@@ -677,7 +733,11 @@ fn run(source: &Source, args: &[&str]) -> Result<Vec<u8>, Error> {
 
 /// Runs `task` without letting it change anything, whether it then succeeds or not.
 fn output(source: &Source, args: &[&str]) -> Result<Output, Error> {
-    let mut command = source.command(args);
+    execute(source, source.command(args), &source.program())
+}
+
+/// Runs a command that asks for nothing. `subject` is what an error is about.
+fn execute(source: &Source, mut command: Command, subject: &str) -> Result<Output, Error> {
     command
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -695,7 +755,7 @@ fn output(source: &Source, args: &[&str]) -> Result<Output, Error> {
                 io::ErrorKind::TimedOut => ErrorKind::Timeout,
                 _ => ErrorKind::Other,
             };
-            Error::new(kind, &source.program(), &error)
+            Error::new(kind, subject, &error)
         })
 }
 

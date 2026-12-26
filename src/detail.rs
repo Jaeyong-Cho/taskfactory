@@ -1,6 +1,6 @@
 //! The panel that shows everything about the selected Task.
 
-use crate::{Back, Taskfactory, sidebar};
+use crate::{Back, Taskfactory, attachment, sidebar};
 use chrono::{DateTime, Local};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
@@ -17,8 +17,8 @@ use gpui_kit::component::{
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use taskfactory::annotation::{local_path, markdown};
-use taskfactory::refresh::{Annotation, Dependency, Summary, Task};
+use taskfactory::annotation::{file_path, markdown};
+use taskfactory::refresh::{Annotation, Config, Dependency, Summary, Task};
 
 const MIN_WIDTH: f32 = 280.;
 const MAX_WIDTH: f32 = 800.;
@@ -35,6 +35,7 @@ pub fn panel(
     previous: Option<&str>,
     width: Pixels,
     now: DateTime<Local>,
+    config: &Config,
     cx: &Context<Taskfactory>,
 ) -> impl IntoElement {
     let content = v_flex().size_full().gap_4().px_3().pt_3().text_sm();
@@ -65,11 +66,12 @@ pub fn panel(
                 )
             }))
             .children((!task.annotations.is_empty()).then(|| {
+                let uuid = &task.summary.uuid;
                 section("Annotation", cx).children(
                     task.annotations
                         .iter()
                         .enumerate()
-                        .map(|(index, item)| annotation(&task.summary.uuid, index, item, cx)),
+                        .map(|(index, item)| annotation(uuid, index, item, config, cx)),
                 )
             })),
     };
@@ -223,7 +225,14 @@ fn dependency(
 }
 
 /// An annotation, read as Markdown with its images, under the time it was added.
-fn annotation(uuid: &str, index: usize, annotation: &Annotation, cx: &App) -> impl IntoElement {
+fn annotation(
+    uuid: &str,
+    index: usize,
+    annotation: &Annotation,
+    config: &Config,
+    cx: &Context<Taskfactory>,
+) -> impl IntoElement {
+    let (config, this) = (config.clone(), cx.weak_entity());
     let text = markdown(&annotation.description);
     // The view decodes `data:` images only while it has no source of ours.
     let embedded = text.contains("](data:");
@@ -243,17 +252,20 @@ fn annotation(uuid: &str, index: usize, annotation: &Annotation, cx: &App) -> im
                 // Keeps text such as `<uuid>` visible.
                 .markdown_extensions(MarkdownExtensions::default().raw_html(false))
                 .when(!embedded, |view| {
-                    view.image_source(|uri| match local_path(uri, dirs::home_dir().as_deref()) {
-                        Some(path) => path.into(),
+                    view.image_source(move |uri| match file_path(uri) {
+                        Some(path) => attachment::image(config.clone(), path),
                         None => uri.clone().into(),
                     })
                 })
-                .on_link_click(|url, event, _, cx| {
+                .on_link_click(move |url, event, _, cx| {
                     if event.is_right_click() {
                         return;
                     }
-                    match local_path(url, dirs::home_dir().as_deref()) {
-                        Some(path) => cx.open_with_system(&path),
+                    match file_path(url) {
+                        // Fails only once the window is gone.
+                        Some(path) => {
+                            let _ = this.update(cx, |this, cx| this.open_file(path, cx));
+                        }
                         None => cx.open_url(url),
                     }
                 }),
