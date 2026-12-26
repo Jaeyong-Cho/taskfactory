@@ -347,8 +347,10 @@ fn reads_every_annotation_with_its_line_breaks() {
 
     let state = fixture.refresh();
 
-    let annotations: Vec<&str> = task(&state, "annotated")
-        .annotations
+    let annotations = &task(&state, "annotated").annotations;
+    let added = annotations[0].entry.expect("a time");
+    assert!((Local::now() - added).num_seconds().abs() < 60);
+    let annotations: Vec<&str> = annotations
         .iter()
         .map(|annotation| annotation.description.as_str())
         .collect();

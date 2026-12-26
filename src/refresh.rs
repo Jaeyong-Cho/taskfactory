@@ -294,6 +294,8 @@ pub struct Task {
 
 #[derive(Clone, Deserialize)]
 pub struct Annotation {
+    #[serde(default, deserialize_with = "local_time")]
+    pub entry: Option<DateTime<Local>>,
     /// May span several lines.
     pub description: String,
 }
