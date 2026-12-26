@@ -1,9 +1,12 @@
 name: CI
 
+# The build takes up to 25 minutes, so it runs only for `release`. Run
+# `cargo test --release --locked` locally before merging into `main`.
 on:
   push:
-    branches: [main, task-list]
+    branches: [main, release]
   pull_request:
+  workflow_dispatch: # a full build of any branch, e.g. for a Windows exe
 
 permissions:
   contents: read
@@ -23,6 +26,9 @@ jobs:
       - run: scripts/ticket-gate.sh history
 
   build:
+    if: >-
+      github.ref == 'refs/heads/release' || github.base_ref == 'release' ||
+      github.event_name == 'workflow_dispatch'
     strategy:
       fail-fast: false
       matrix:
