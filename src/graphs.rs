@@ -33,8 +33,8 @@ fn chart(
         )
 }
 
-fn days(duration: Option<Duration>) -> f64 {
-    duration.map_or(0., |d| d.num_minutes() as f64 / (24. * 60.))
+fn hours(duration: Option<Duration>) -> f64 {
+    duration.map_or(0., |d| d.num_minutes() as f64 / 60.)
 }
 
 pub fn panel(weeks: &[Week], cx: &App) -> impl IntoElement {
@@ -43,7 +43,7 @@ pub fn panel(weeks: &[Week], cx: &App) -> impl IntoElement {
     let averages: Vec<f64> = weeks
         .iter()
         .filter_map(|w| w.average)
-        .map(|d| days(Some(d)))
+        .map(|d| hours(Some(d)))
         .collect();
     let overall =
         (!averages.is_empty()).then(|| averages.iter().sum::<f64>() / averages.len() as f64);
@@ -55,14 +55,14 @@ pub fn panel(weeks: &[Week], cx: &App) -> impl IntoElement {
         .gap_4()
         .child(h_flex().gap_4().text_sm().child(format!(
             "최근 {WEEKS}주 · 생성 {created} · 완료 {completed} · 주별 평균 완료 시간의 평균 {}",
-            overall.map_or("없음".into(), |d| format!("{d:.1}일"))
+            overall.map_or("없음".into(), |d| format!("{d:.1}시간"))
         )))
         .child(chart("주별 생성한 Task", weeks, |w| w.created as f64, cx))
         .child(chart("주별 완료한 Task", weeks, |w| w.completed as f64, cx))
         .child(chart(
-            "주별 평균 완료 시간 (일)",
+            "주별 평균 완료 시간 (시간)",
             weeks,
-            |w| days(w.average),
+            |w| hours(w.average),
             cx,
         ))
 }
