@@ -15,6 +15,8 @@ use std::time::{Duration, Instant};
 use chrono::{DateTime, Local, NaiveDateTime};
 use serde::{Deserialize, Deserializer};
 
+use crate::ssh_config;
+
 /// Keeps a read from writing to the database (garbage collection, new recurrences) or
 /// running hooks.
 const READ_ONLY: [&str; 3] = ["rc.gc=0", "rc.recurrence=0", "rc.hooks=0"];
@@ -67,12 +69,12 @@ task = "~/bin/task"      # 생략하면 `task`"#;
 pub struct Config {
     /// The TOML file that chooses the Source.
     pub file: PathBuf,
-    /// The name of the machine attached to. `None` for the first one the file lists.
+    /// The name of the machine attached to. `None` for the first one listed.
     pub machine: Option<String>,
     /// The `task` to run on this computer when the file names no host. `None` where there is
     /// none to run.
     pub local_task: Option<PathBuf>,
-    /// What `~/` in the local `task` path stands for.
+    /// What `~/` in the local `task` path stands for, and where `.ssh/config` is.
     pub home: Option<PathBuf>,
     /// The `ssh` program.
     pub ssh: PathBuf,
@@ -147,8 +149,8 @@ impl Ssh {
     }
 }
 
-/// The machines the file lists, in its order and by name, this computer or the top-level
-/// `host` first. Empty when there is nothing to read.
+/// The machines by name: this computer or the top-level `host`, the others that the file lists,
+/// then the hosts of `~/.ssh/config` that it does not. Empty when there is nothing to read.
 fn machines(config: &Config) -> Result<Vec<(String, Source)>, Error> {
     let path = config.file.display().to_string();
     let bad = |said: &dyn fmt::Display| Error::new(ErrorKind::BadConfig, &path, said);
@@ -201,6 +203,14 @@ fn machines(config: &Config) -> Result<Vec<(String, Source)>, Error> {
     let mut names = HashSet::new();
     if let Some((name, _)) = machines.iter().find(|(name, _)| !names.insert(name)) {
         return Err(bad(&format!("머신 이름 `{name}`이 겹칩니다.")));
+    }
+    for host in config.home.iter().flat_map(|home| ssh_config::hosts(home)) {
+        let listed = |(name, source): &(String, Source)| {
+            *name == host || source.ssh.as_ref().is_some_and(|ssh| ssh.host == host)
+        };
+        if !machines.iter().any(listed) {
+            machines.push((host.clone(), remote(host, None)));
+        }
     }
     Ok(machines)
 }
@@ -286,7 +296,7 @@ pub struct State {
     pub error: Option<Error>,
     /// When `summaries` was read. `None` until a refresh succeeds.
     pub refreshed_at: Option<DateTime<Local>>,
-    /// The names of the machines the file listed when it could last be read.
+    /// The names of the machines when the file could last be read.
     pub machines: Vec<String>,
 }
 

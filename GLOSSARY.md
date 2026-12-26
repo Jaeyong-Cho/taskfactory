@@ -9,7 +9,7 @@ A single unit of work held in Taskwarrior. There is only one kind: a spec or a t
 _Avoid_: Issue, ticket, todo, item
 
 **Machine**:
-A computer whose Taskwarrior the user can attach the app to: this computer or one reached over SSH, registered in the configuration file.
+A computer whose Taskwarrior the user can attach the app to: this computer or one reached over SSH, named in the configuration file or in `~/.ssh/config`.
 _Avoid_: Host, remote
 
 **Source**:

@@ -142,3 +142,66 @@ fn keeps_the_machines_listed_until_the_file_can_be_read_again() {
     assert_eq!(state.error.unwrap().kind, ErrorKind::BadConfig);
     assert_eq!(state.machines, ["a", "b"]);
 }
+
+/// Writes `text` to `~/.ssh/<name>` of a home directory in `dir`, and has `config` use it.
+fn ssh_config(dir: &TempDir, config: &mut Config, name: &str, text: &str) {
+    let home = dir.path().join("home");
+    let file = home.join(".ssh").join(name);
+    fs::create_dir_all(file.parent().unwrap()).unwrap();
+    fs::write(file, text).unwrap();
+    config.home = Some(home);
+}
+
+fn machines(config: &Config) -> Vec<String> {
+    refresh(State::default(), config).machines
+}
+
+#[test]
+fn lists_the_hosts_of_the_ssh_configuration_without_a_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut config = config(&dir, None);
+    config.local_task = Some("task".into());
+    let text = "# Host no\n\
+        Host b a # comment\r\n  HostName 10.0.0.1\n  User me\n\
+        host=\"c\"\n\
+        Host github.com gitlab.com\n\tUser git\n\
+        Host *.lan d? !e a\n\
+        Match host f\n  User git\n\
+        Host *\n  User git\n";
+    ssh_config(&dir, &mut config, "config", text);
+
+    assert_eq!(machines(&config), ["이 컴퓨터", "b", "a", "c"]);
+
+    // On a computer with no `task`, the first host is what there is to read.
+    config.local_task = None;
+    assert_eq!(error(&config).kind, ErrorKind::SshNotFound);
+}
+
+#[test]
+fn follows_the_includes_of_the_ssh_configuration() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut config = config(&dir, None);
+    config.local_task = Some("task".into());
+    let text = "Include conf.d/* ~/.ssh/more missing\nHost last\n";
+    ssh_config(&dir, &mut config, "config", text);
+    ssh_config(&dir, &mut config, "conf.d/1", "Host one\n");
+    ssh_config(&dir, &mut config, "conf.d/2", "Host two\n");
+    // One that includes itself comes to an end.
+    ssh_config(&dir, &mut config, "more", "Host three\nInclude more\n");
+
+    assert_eq!(
+        machines(&config),
+        ["이 컴퓨터", "one", "two", "three", "last"]
+    );
+}
+
+#[test]
+fn lists_a_host_that_both_files_name_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let text = "host = 'a'\n[[machine]]\nname = '빌드 서버'\nhost = 'b'\n\
+        [[machine]]\nname = 'c'\nhost = 'me@c'\n";
+    let mut config = config(&dir, Some(text));
+    ssh_config(&dir, &mut config, "config", "Host a b c d\n");
+
+    assert_eq!(machines(&config), ["a", "빌드 서버", "c", "d"]);
+}
