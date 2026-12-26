@@ -1,0 +1,183 @@
+//! The Token Light colors, and which of them a Task's row is drawn in.
+
+use std::rc::Rc;
+
+use chrono::{DateTime, Local, TimeDelta};
+use gpui_kit::component::{ActiveTheme as _, Theme, ThemeConfig, ThemeMode};
+use gpui_kit::*;
+use taskfactory::refresh::Task;
+
+/// The palette is Token's light one: <https://github.com/ThorstenRhau/token>.
+const TOKEN_LIGHT: &str = include_str!("token-light.json");
+
+pub fn init(cx: &mut App) {
+    let config: ThemeConfig =
+        serde_json::from_str(TOKEN_LIGHT).expect("token-light.json is a theme");
+    Theme::global_mut(cx).light_theme = Rc::new(config);
+    Theme::change(ThemeMode::Light, None, cx);
+}
+
+/// What can color a row, the strongest first: Taskwarrior's `rule.precedence.color`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Rule {
+    Active,
+    Next,
+    Overdue,
+    Scheduled,
+    DueToday,
+    Due,
+    Blocked,
+    High,
+    Medium,
+    Low,
+}
+
+/// The first rule that holds for the Task. Unlike Taskwarrior, the weaker ones add nothing.
+fn rule(task: &Task, now: DateTime<Local>) -> Option<Rule> {
+    if task.start.is_some() {
+        Some(Rule::Active)
+    } else if task.tags.iter().any(|tag| tag == "next") {
+        Some(Rule::Next)
+    } else if task.due.is_some_and(|due| due < now) {
+        Some(Rule::Overdue)
+    } else if task.scheduled.is_some_and(|scheduled| scheduled < now) {
+        Some(Rule::Scheduled)
+    } else if task
+        .due
+        .is_some_and(|due| due.date_naive() == now.date_naive())
+    {
+        Some(Rule::DueToday)
+    } else if task.due.is_some_and(|due| due <= now + TimeDelta::days(7)) {
+        Some(Rule::Due)
+    } else if task.blocked {
+        Some(Rule::Blocked)
+    } else {
+        match task.priority.as_str() {
+            "H" => Some(Rule::High),
+            "M" => Some(Rule::Medium),
+            "L" => Some(Rule::Low),
+            _ => None,
+        }
+    }
+}
+
+/// Draws a row in the colors of its Task's rule; a row with none keeps the table's.
+pub fn style_row(row: Stateful<Div>, task: &Task, cx: &App) -> Stateful<Div> {
+    let Some(rule) = rule(task, Local::now()) else {
+        return row;
+    };
+    let theme = cx.theme();
+    // Token's diagnostic backgrounds, which the component theme has no color for.
+    let warn: Hsla = rgb(0xf0e7cd).into();
+    let error: Hsla = rgb(0xffdada).into();
+    let (text, background, bold) = match rule {
+        Rule::Active => (theme.primary, Some(warn), true),
+        Rule::Next => (theme.primary, None, false),
+        Rule::Overdue => (theme.red, Some(error), true),
+        Rule::Scheduled => (theme.blue, None, false),
+        Rule::DueToday => (theme.yellow, Some(warn), true),
+        Rule::Due => (theme.yellow, None, false),
+        Rule::Blocked => (theme.muted_foreground, Some(theme.muted), false),
+        Rule::High => (theme.primary, None, true),
+        Rule::Medium => (theme.yellow, None, false),
+        Rule::Low => (theme.green, None, false),
+    };
+    let row = row.text_color(text);
+    let row = match background {
+        Some(background) => row.bg(background),
+        None => row,
+    };
+    if bold {
+        row.font_weight(FontWeight::BOLD)
+    } else {
+        row
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use chrono::{DateTime, Local, TimeDelta, TimeZone as _, Utc};
+    use gpui_kit::component::{ThemeConfig, try_parse_color};
+    use serde_json::{Value, json};
+    use taskfactory::refresh::Task;
+
+    // Not `super::*`: GPUI's own `test` attribute would come with it.
+    use super::{Rule, TOKEN_LIGHT, rule};
+
+    fn now() -> DateTime<Local> {
+        Local.with_ymd_and_hms(2027, 1, 15, 12, 0, 0).unwrap()
+    }
+
+    /// A time so many hours from `now`, as Taskwarrior exports it.
+    fn hours(from_now: i64) -> String {
+        (now() + TimeDelta::hours(from_now))
+            .with_timezone(&Utc)
+            .format("%Y%m%dT%H%M%SZ")
+            .to_string()
+    }
+
+    fn task(fields: Value, blocked: bool) -> Task {
+        let mut json = json!({
+            "uuid": "u", "description": "d", "status": "pending", "urgency": 0.0,
+        });
+        json.as_object_mut()
+            .unwrap()
+            .extend(fields.as_object().unwrap().clone());
+        let mut task: Task = serde_json::from_value(json).unwrap();
+        task.blocked = blocked;
+        task
+    }
+
+    #[test]
+    fn a_row_takes_the_first_rule_that_holds() {
+        use Rule::*;
+        let cases = [
+            (json!({}), false, None),
+            (json!({"start": hours(-1)}), false, Some(Active)),
+            (json!({"tags": ["next"]}), false, Some(Next)),
+            (json!({"due": hours(-1)}), false, Some(Overdue)),
+            (json!({"scheduled": hours(-1)}), false, Some(Scheduled)),
+            (json!({"scheduled": hours(48)}), false, None),
+            (json!({"due": hours(3)}), false, Some(DueToday)),
+            (json!({"due": hours(72)}), false, Some(Due)),
+            (json!({"due": hours(30 * 24)}), false, None),
+            (json!({}), true, Some(Blocked)),
+            (json!({"priority": "H"}), false, Some(High)),
+            (json!({"priority": "M"}), false, Some(Medium)),
+            (json!({"priority": "L"}), false, Some(Low)),
+            (
+                json!({"start": hours(-1), "due": hours(-1)}),
+                false,
+                Some(Active),
+            ),
+            (
+                json!({"tags": ["next"], "due": hours(-1)}),
+                false,
+                Some(Next),
+            ),
+            (
+                json!({"due": hours(-1), "scheduled": hours(-2)}),
+                false,
+                Some(Overdue),
+            ),
+            (json!({"due": hours(72), "priority": "H"}), false, Some(Due)),
+            (json!({"priority": "H"}), true, Some(Blocked)),
+        ];
+        for (fields, blocked, expected) in cases {
+            let actual = rule(&task(fields.clone(), blocked), now());
+            assert_eq!(actual, expected, "{fields}, blocked: {blocked}");
+        }
+    }
+
+    /// The component library drops a key it does not know, or a color it cannot read, in silence.
+    #[test]
+    fn every_color_of_the_theme_is_read() {
+        let file: Value = serde_json::from_str(TOKEN_LIGHT).unwrap();
+        let config: ThemeConfig = serde_json::from_str(TOKEN_LIGHT).unwrap();
+        let read = serde_json::to_value(config).unwrap();
+        for (key, color) in file["colors"].as_object().unwrap() {
+            assert_eq!(&read["colors"][key], color, "{key}");
+            assert!(try_parse_color(color.as_str().unwrap()).is_ok(), "{key}");
+        }
+    }
+}
