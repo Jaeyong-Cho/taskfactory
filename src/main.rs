@@ -138,6 +138,12 @@ impl Render for Taskfactory {
             .gap_2()
             .bg(cx.theme().background)
             .text_color(cx.theme().foreground)
+            .children(
+                self.state
+                    .context
+                    .as_ref()
+                    .map(|name| format!("Context: {name}")),
+            )
             .children(self.state.error.clone())
             .children(notice)
             .when(!empty, |view| {

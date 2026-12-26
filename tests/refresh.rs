@@ -305,3 +305,72 @@ fn reads_the_dates_in_local_time() {
     let waited = task(&state, "waited");
     assert_eq!(local(waited.wait).as_deref(), Some("2020-01-05 12:00"));
 }
+
+#[test]
+fn applies_the_active_context_as_next_does() {
+    let fixture = Fixture::new();
+    fixture.add(&["project:home", "at home"]);
+    fixture.add(&["+errand", "errand"]);
+    fixture.add(&["elsewhere"]);
+    fixture.add(&["project:home", "wait:2099-01-01", "waiting at home"]);
+    fixture.task(&["context", "define", "chores", "project:home or +errand"]);
+    fixture.task(&["context", "chores"]);
+
+    let listed = uuids(&fixture.refresh());
+
+    assert_eq!(listed.len(), 2);
+    assert_eq!(listed, fixture.next());
+}
+
+#[test]
+fn a_context_change_shows_at_the_next_refresh() {
+    let fixture = Fixture::new();
+    fixture.add(&["+a", "first"]);
+    fixture.add(&["+b", "second"]);
+    fixture.task(&["context", "define", "a", "+a"]);
+    fixture.task(&["context", "define", "b", "+b"]);
+    let off = fixture.refresh();
+    assert_eq!((off.context.as_deref(), off.tasks.len()), (None, 2));
+
+    for (name, description) in [("a", "first"), ("b", "second")] {
+        fixture.task(&["context", name]);
+        let state = refresh(off.clone(), &fixture.source);
+        assert_eq!(state.context.as_deref(), Some(name));
+        assert_eq!(uuids(&state), [task(&off, description).uuid.clone()]);
+    }
+
+    fixture.task(&["context", "none"]);
+    let state = fixture.refresh();
+    assert_eq!((state.context, state.tasks.len()), (None, 2));
+}
+
+/// `task` before 2.6 stored a Context as `context.<name>`, without `.read`.
+#[test]
+fn applies_a_context_defined_without_a_read_filter_of_its_own() {
+    let fixture = Fixture::new();
+    write_taskrc(fixture.dir.path(), "context.old=+a or +b\ncontext=old\n");
+    for tag in ["+a", "+b", "+c"] {
+        // Without `rc.context=`, `add` would try to apply the Context to the new Task.
+        fixture.add(&["rc.context=", tag, "task"]);
+    }
+
+    let listed = uuids(&fixture.refresh());
+
+    assert_eq!(listed.len(), 2);
+    assert_eq!(listed, fixture.next());
+}
+
+#[test]
+fn leaves_the_context_out_when_the_next_report_does() {
+    let fixture = Fixture::new();
+    write_taskrc(fixture.dir.path(), "report.next.context=0\n");
+    fixture.add(&["+a", "inside"]);
+    fixture.add(&["outside"]);
+    fixture.task(&["context", "define", "a", "+a"]);
+    fixture.task(&["context", "a"]);
+
+    let listed = uuids(&fixture.refresh());
+
+    assert_eq!(listed.len(), 2);
+    assert_eq!(listed, fixture.next());
+}

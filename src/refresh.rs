@@ -24,6 +24,8 @@ pub struct Source {
 #[derive(Clone, Default)]
 pub struct State {
     pub tasks: Vec<Task>,
+    /// The name of the active Context, which narrows `tasks`.
+    pub context: Option<String>,
     /// Why the last refresh failed. `tasks` then still holds what was read before.
     pub error: Option<String>,
 }
@@ -106,7 +108,11 @@ fn local_time<'de, D: Deserializer<'de>>(
 
 pub fn refresh(previous: State, source: &Source) -> State {
     match read(source) {
-        Ok(tasks) => State { tasks, error: None },
+        Ok((tasks, context)) => State {
+            tasks,
+            context,
+            error: None,
+        },
         Err(error) => State {
             error: Some(error),
             ..previous
@@ -114,10 +120,34 @@ pub fn refresh(previous: State, source: &Source) -> State {
     }
 }
 
-fn read(source: &Source) -> Result<Vec<Task>, String> {
-    let mut tasks = export(source, &["limit:0", "export", "next"])?;
+fn read(source: &Source) -> Result<(Vec<Task>, Option<String>), String> {
+    let (context, filter) = active_context(source)?;
+    let mut args = vec!["limit:0", "export", "next"];
+    if let Some(filter) = &filter {
+        args.insert(0, filter);
+    }
+    let mut tasks = export(source, &args)?;
     resolve_dependencies(source, &mut tasks)?;
-    Ok(tasks)
+    Ok((tasks, context))
+}
+
+/// The name of the active Context and the filter it puts on the `next` report. `export`
+/// ignores the Context, so the filter has to be passed to it.
+fn active_context(source: &Source) -> Result<(Option<String>, Option<String>), String> {
+    let output = run(source, &["_show"])?;
+    let text = String::from_utf8_lossy(&output);
+    let config: HashMap<&str, &str> = text.lines().filter_map(|l| l.split_once('=')).collect();
+    let Some(&name) = config.get("context").filter(|name| !name.is_empty()) else {
+        return Ok((None, None));
+    };
+    // A Context defined by an older `task` has no `.read` and filters reads as it is.
+    let filter = config
+        .get(format!("context.{name}.read").as_str())
+        .or_else(|| config.get(format!("context.{name}").as_str()))
+        .filter(|filter| !filter.is_empty() && config.get("report.next.context") != Some(&"0"))
+        // Parentheses keep an `or` from escaping the report's own filter.
+        .map(|filter| format!("({filter})"));
+    Ok((Some(name.to_string()), filter))
 }
 
 fn resolve_dependencies(source: &Source, tasks: &mut [Task]) -> Result<(), String> {
@@ -165,6 +195,12 @@ fn resolve_dependencies(source: &Source, tasks: &mut [Task]) -> Result<(), Strin
 }
 
 fn export(source: &Source, args: &[&str]) -> Result<Vec<Task>, String> {
+    let output = run(source, args)?;
+    serde_json::from_slice(&output).map_err(|error| format!("{}: {error}", source.task.display()))
+}
+
+/// Runs `task` without letting it change anything and returns what it printed.
+fn run(source: &Source, args: &[&str]) -> Result<Vec<u8>, String> {
     let program = source.task.display();
     let mut command = Command::new(&source.task);
     command.args(READ_ONLY).args(args).stdin(Stdio::null());
@@ -178,5 +214,5 @@ fn export(source: &Source, args: &[&str]) -> Result<Vec<Task>, String> {
         let stderr = String::from_utf8_lossy(&output.stderr);
         return Err(format!("{program}: {}\n{}", output.status, stderr.trim()));
     }
-    serde_json::from_slice(&output.stdout).map_err(|error| format!("{program}: {error}"))
+    Ok(output.stdout)
 }
