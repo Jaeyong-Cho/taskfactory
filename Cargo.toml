@@ -9,6 +9,7 @@ publish = false
 gpui-kit = "=1.1.0"
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 dirs = "6"
+glob = "0.3"
 percent-encoding = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
