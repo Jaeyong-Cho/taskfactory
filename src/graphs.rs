@@ -1,7 +1,13 @@
 //! The statistics view: bar charts of how the Tasks stand and the time the completed ones took.
 
 use chrono::Duration;
-use gpui_kit::component::{ActiveTheme as _, StyledExt as _, chart::BarChart, h_flex, v_flex};
+use gpui_kit::component::{
+    ActiveTheme as _, StyledExt as _,
+    chart::BarChart,
+    h_flex,
+    plot::scale::{Scale as _, ScaleBand},
+    v_flex,
+};
 use gpui_kit::*;
 use taskfactory::stats::{Bucket, Period, format_duration};
 
@@ -60,6 +66,10 @@ fn stacked(title: &str, period: Period, weeks: &[Bucket], cx: &App) -> impl Into
                 .child(div().size_3().bg(rgb(*color)))
                 .child(*name)
         }));
+    // BarChart's defaults, as shares of the width, so that the bars line up with those of the other charts.
+    let scale = ScaleBand::new(weeks.iter().map(|w| w.start), [0., 1.])
+        .padding_inner(0.4)
+        .padding_outer(0.2);
     let columns = weeks.iter().map(|w| {
         let total = (w.total_completed + w.in_progress + w.waiting) as f32;
         let bar = v_flex().w_full().h(relative(total / max)).children(
@@ -70,14 +80,16 @@ fn stacked(title: &str, period: Period, weeks: &[Bucket], cx: &App) -> impl Into
             }),
         );
         v_flex()
-            .flex_1()
+            .absolute()
+            .left(relative(scale.tick(&w.start).unwrap_or(0.)))
+            .w(relative(scale.band_width()))
+            .max_w(px(30.))
             .h_full()
             .items_center()
             .child(
                 div()
                     .flex_1()
                     .w_full()
-                    .px_1()
                     .flex()
                     .flex_col()
                     .justify_end()
@@ -86,6 +98,7 @@ fn stacked(title: &str, period: Period, weeks: &[Bucket], cx: &App) -> impl Into
             .child(
                 div()
                     .text_xs()
+                    .whitespace_nowrap()
                     .text_color(cx.theme().muted_foreground)
                     .child(period.label(w.start)),
             )
@@ -94,7 +107,14 @@ fn stacked(title: &str, period: Period, weeks: &[Bucket], cx: &App) -> impl Into
         .gap_1()
         .child(div().font_semibold().child(title.to_owned()))
         .child(legend)
-        .child(h_flex().h(px(200.)).items_end().children(columns))
+        .child(
+            div()
+                .relative()
+                .h(px(200.))
+                // The gutter of BarChart's value axis.
+                .ml(px(32.))
+                .children(columns),
+        )
 }
 
 fn hours(duration: Option<Duration>) -> f64 {
