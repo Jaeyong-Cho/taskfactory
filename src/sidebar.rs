@@ -1,7 +1,11 @@
 //! The panel that lists the projects and tags to narrow the table to, drawn like Zed's file tree.
 
 use gpui_kit::assets::IconName;
-use gpui_kit::component::{ActiveTheme as _, Icon, h_flex, v_flex};
+use gpui_kit::component::{
+    ActiveTheme as _, Icon, h_flex,
+    resizable::{HandleEdge, resize_handle},
+    v_flex,
+};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
@@ -16,8 +20,32 @@ struct Fold {
     open: bool,
 }
 
+const MIN_WIDTH: f32 = 120.;
+const MAX_WIDTH: f32 = 400.;
+pub const DEFAULT_WIDTH: f32 = 200.;
+
+/// The drag of the panel's edge. It draws nothing: the edge itself follows the pointer.
+#[derive(Clone)]
+pub struct ResizeDrag;
+
+impl Render for ResizeDrag {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        Empty
+    }
+}
+
+/// The panel's width with its edge dragged to `x`, the panel starting at the window's left edge.
+pub fn dragged_width(x: Pixels) -> Pixels {
+    x.clamp(px(MIN_WIDTH), px(MAX_WIDTH))
+}
+
 /// `total` is the number of Tasks under `전체`.
-pub fn panel(total: usize, this: &Taskfactory, cx: &Context<Taskfactory>) -> impl IntoElement {
+pub fn panel(
+    total: usize,
+    width: Pixels,
+    this: &Taskfactory,
+    cx: &Context<Taskfactory>,
+) -> impl IntoElement {
     let filter = &this.filter;
     let mut rows = vec![
         row(
@@ -111,17 +139,23 @@ pub fn panel(total: usize, this: &Taskfactory, cx: &Context<Taskfactory>) -> imp
         }
     }
 
-    v_flex()
+    let list = v_flex()
         .id("sidebar")
-        .w(px(200.))
-        .flex_shrink_0()
+        .w(width)
+        .h_full()
         .overflow_y_scroll()
         .p_1()
         .gap_px()
         .bg(cx.theme().sidebar)
         .border_r_1()
         .border_color(cx.theme().sidebar_border)
-        .children(rows)
+        .children(rows);
+    // The handle sits outside the scrolling list, so it stays put when the list scrolls.
+    div().relative().flex_shrink_0().child(list).child(
+        resize_handle("sidebar-edge", Axis::Horizontal)
+            .inside(HandleEdge::Trailing)
+            .on_drag(ResizeDrag, |drag, _, _, cx| cx.new(|_| drag.clone())),
+    )
 }
 
 /// A top-level folder that holds a list, which folds when clicked.
