@@ -69,7 +69,7 @@ pub fn panel(
     ];
 
     if !this.projects.is_empty() {
-        let open = !this.folded.contains("projects");
+        let open = this.unfolded.contains("projects");
         rows.push(heading("projects", "프로젝트", open, cx));
         let mut hidden: Option<&str> = None;
         for (ix, (name, count)) in this.projects.iter().enumerate() {
@@ -90,7 +90,7 @@ pub fn panel(
             });
             let key = format!("project:{name}");
             let fold = is_folder.then(|| Fold {
-                open: !this.folded.contains(&key),
+                open: this.unfolded.contains(&key),
                 key: key.clone(),
             });
             if fold.as_ref().is_some_and(|fold| !fold.open) {
@@ -117,7 +117,7 @@ pub fn panel(
     }
 
     if !this.tags.is_empty() {
-        let open = !this.folded.contains("tags");
+        let open = this.unfolded.contains("tags");
         rows.push(heading("tags", "태그", open, cx));
         for (name, count) in this.tags.iter().take_while(|_| open) {
             let selected = filter.tag.as_ref() == Some(name);
@@ -184,8 +184,8 @@ fn heading(
 }
 
 fn toggle(this: &mut Taskfactory, key: &str, cx: &mut Context<Taskfactory>) {
-    if !this.folded.remove(key) {
-        this.folded.insert(key.to_owned());
+    if !this.unfolded.remove(key) {
+        this.unfolded.insert(key.to_owned());
     }
     cx.notify();
 }
