@@ -26,51 +26,55 @@ struct TableColumn {
     name: &'static str,
     /// Until the user resizes it.
     width: f32,
-    text: fn(&refresh::Task) -> String,
+    cell: fn(&refresh::Task) -> AnyElement,
 }
 
 const COLUMNS: [TableColumn; 7] = [
     TableColumn {
         key: "state",
         name: "상태",
-        width: 105.,
-        text: |task| task.state_label().into(),
+        width: 50.,
+        cell: |task| theme::state_dot(task).into_any_element(),
     },
     TableColumn {
         key: "description",
         name: "설명",
         width: 240.,
-        text: |task| task.description.clone(),
+        cell: |task| task.description.clone().into_any_element(),
     },
     TableColumn {
         key: "project",
         name: "프로젝트",
         width: 105.,
-        text: |task| task.project.clone(),
+        cell: |task| task.project.clone().into_any_element(),
     },
     TableColumn {
         key: "tags",
         name: "태그",
         width: 105.,
-        text: |task| task.tags.join(", "),
+        cell: |task| task.tags.join(", ").into_any_element(),
     },
     TableColumn {
         key: "priority",
         name: "우선순위",
         width: 70.,
-        text: |task| task.priority.clone(),
+        cell: |task| task.priority.clone().into_any_element(),
     },
     TableColumn {
         key: "due",
         name: "마감",
         width: 140.,
-        text: |task| task.due.map_or_else(String::new, detail::date_time),
+        cell: |task| {
+            task.due
+                .map_or_else(String::new, detail::date_time)
+                .into_any_element()
+        },
     },
     TableColumn {
         key: "urgency",
         name: "Urgency",
         width: 70.,
-        text: |task| format!("{:.1}", task.urgency),
+        cell: |task| format!("{:.1}", task.urgency).into_any_element(),
     },
 ];
 
@@ -116,7 +120,7 @@ impl TableDelegate for TaskRows {
         _: &mut Window,
         _: &mut Context<TableState<Self>>,
     ) -> impl IntoElement {
-        div().child((COLUMNS[col].text)(&self.tasks[row]))
+        (COLUMNS[col].cell)(&self.tasks[row])
     }
 }
 
