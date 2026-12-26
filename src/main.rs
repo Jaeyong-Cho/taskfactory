@@ -88,7 +88,8 @@ impl Taskfactory {
             tasks: Vec::new(),
             widths: Vec::new(),
         };
-        let table = cx.new(|cx| TableState::new(rows, window, cx));
+        // The columns are fixed; moving one would move its header but not its cells.
+        let table = cx.new(|cx| TableState::new(rows, window, cx).col_movable(false));
         // Focused from the start, so that the arrow keys select rows right away.
         table.focus_handle(cx).focus(window, cx);
         // Redraws the detail panel when the selection moves.
