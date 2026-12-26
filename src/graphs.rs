@@ -5,6 +5,8 @@ use gpui_kit::component::{ActiveTheme as _, StyledExt as _, chart::BarChart, h_f
 use gpui_kit::*;
 use taskfactory::stats::{Bucket, Period, format_duration};
 
+use crate::theme;
+
 fn chart(
     title: &str,
     period: Period,
@@ -29,6 +31,71 @@ fn chart(
                     .value_axis(true),
             ),
         )
+}
+
+/// Bars of the Tasks created by the end of each span, stacked as completed, in progress and waiting
+/// in the colors of the task list's state circle.
+fn stacked(title: &str, period: Period, weeks: &[Bucket], cx: &App) -> impl IntoElement {
+    let max = weeks
+        .iter()
+        .map(|w| w.total_completed + w.in_progress + w.waiting)
+        .max()
+        .unwrap_or(0)
+        .max(1) as f32;
+    let layers = [
+        (
+            "완료",
+            theme::COMPLETED,
+            (|w: &Bucket| w.total_completed) as fn(&Bucket) -> usize,
+        ),
+        ("진행 중", theme::ACTIVE, |w| w.in_progress),
+        ("생성", theme::IDLE, |w| w.waiting),
+    ];
+    let legend = h_flex()
+        .gap_3()
+        .text_sm()
+        .children(layers.iter().map(|(name, color, _)| {
+            h_flex()
+                .gap_1()
+                .items_center()
+                .child(div().size_3().bg(rgb(*color)))
+                .child(*name)
+        }));
+    let columns = weeks.iter().map(|w| {
+        let total = (w.total_completed + w.in_progress + w.waiting) as f32;
+        let bar = v_flex().w_full().h(relative(total / max)).children(
+            // The first layer sits at the base.
+            layers.iter().rev().filter_map(|(_, color, count)| {
+                let count = count(w) as f32;
+                (count > 0.).then(|| div().w_full().h(relative(count / total)).bg(rgb(*color)))
+            }),
+        );
+        v_flex()
+            .flex_1()
+            .h_full()
+            .items_center()
+            .child(
+                div()
+                    .flex_1()
+                    .w_full()
+                    .px_1()
+                    .flex()
+                    .flex_col()
+                    .justify_end()
+                    .child(bar),
+            )
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(cx.theme().muted_foreground)
+                    .child(period.label(w.start)),
+            )
+    });
+    v_flex()
+        .gap_1()
+        .child(div().font_semibold().child(title.to_owned()))
+        .child(legend)
+        .child(h_flex().h(px(200.)).items_end().children(columns))
 }
 
 fn hours(duration: Option<Duration>) -> f64 {
@@ -61,6 +128,12 @@ pub fn panel(
             period.unit(),
             overall.map_or("없음".into(), format_duration)
         )))
+        .child(stacked(
+            &format!("{name} Burndown: 생성 / 진행 중 / 완료한 Task"),
+            period,
+            weeks,
+            cx,
+        ))
         .child(chart(
             &format!("{name} 생성한 Task"),
             period,

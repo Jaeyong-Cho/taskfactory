@@ -5,12 +5,19 @@ use taskfactory::stats::{Period, bucketed, format_duration};
 
 /// Times are UTC strings as Taskwarrior exports them; the test zone makes no difference at noon.
 fn task(status: &str, entry: &str, end: Option<&str>) -> Task {
+    task_started(status, entry, end, None)
+}
+
+fn task_started(status: &str, entry: &str, end: Option<&str>, start: Option<&str>) -> Task {
     let mut task = json!({
         "uuid": entry, "description": "t", "status": status,
         "entry": entry, "urgency": 0.0,
     });
     if let Some(end) = end {
         task["end"] = json!(end);
+    }
+    if let Some(start) = start {
+        task["start"] = json!(start);
     }
     serde_json::from_value(task).unwrap()
 }
@@ -91,4 +98,30 @@ fn formats_a_duration_as_whole_days_hours_and_minutes() {
     );
     assert_eq!(format_duration(Duration::days(3)), "3일");
     assert_eq!(format_duration(Duration::seconds(20)), "0분");
+}
+
+#[test]
+fn splits_the_tasks_created_by_the_end_of_each_span_into_completed_started_and_waiting() {
+    let now = Local.with_ymd_and_hms(2026, 12, 23, 12, 0, 0).unwrap();
+    let tasks = [
+        task("completed", "20261215T120000Z", Some("20261222T120000Z")),
+        task_started(
+            "pending",
+            "20261216T120000Z",
+            None,
+            Some("20261222T120000Z"),
+        ),
+        task("pending", "20261217T120000Z", None),
+        // Created after the span of the 14th ended.
+        task("pending", "20261222T120000Z", None),
+    ];
+    let weeks = bucketed(&tasks, now, Period::Week);
+    let standing = |week: usize| {
+        let b = &weeks[week];
+        (b.total_completed, b.in_progress, b.waiting)
+    };
+    // The week of the 14th: nothing yet had been completed or started.
+    assert_eq!(standing(10), (0, 0, 3));
+    // The week of the 21st, up to now.
+    assert_eq!(standing(11), (1, 1, 2));
 }
