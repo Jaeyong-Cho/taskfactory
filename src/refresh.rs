@@ -1,5 +1,6 @@
 //! Reads the Tasks of a Source. Independent of GPUI.
 
+use std::cmp::Reverse;
 use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::fs;
@@ -181,6 +182,7 @@ impl Source {
 
 #[derive(Clone, Default)]
 pub struct State {
+    /// What the `next` report lists, then the completed Tasks, the last completed first.
     pub tasks: Vec<Task>,
     /// The name of the active Context, which narrows `tasks`.
     pub context: Option<String>,
@@ -277,11 +279,14 @@ pub struct Task {
     pub scheduled: Option<DateTime<Local>>,
     #[serde(default, deserialize_with = "local_time")]
     pub until: Option<DateTime<Local>>,
+    /// When it was completed.
+    #[serde(default, deserialize_with = "local_time")]
+    pub end: Option<DateTime<Local>>,
     pub urgency: f64,
     /// In the order they were added.
     #[serde(default)]
     pub annotations: Vec<Annotation>,
-    /// Whether it depends on a Task that is neither completed nor deleted.
+    /// Whether it is open and depends on a Task that is neither completed nor deleted.
     #[serde(skip)]
     pub blocked: bool,
     /// The Tasks it depends on, listed or not.
@@ -342,8 +347,15 @@ impl Task {
         self.start.is_some()
     }
 
-    /// Whether it is active, blocked, both or neither, in words.
+    pub fn completed(&self) -> bool {
+        matches!(self.status, Status::Completed)
+    }
+
+    /// Whether it is completed, active, blocked, both of these or none, in words.
     pub fn state_label(&self) -> &'static str {
+        if self.completed() {
+            return "완료";
+        }
         match (self.active(), self.blocked) {
             (true, true) => "진행 중, 막힘",
             (true, false) => "진행 중",
@@ -380,11 +392,19 @@ pub fn refresh(previous: State, config: &Config) -> State {
 
 fn read(source: &Source) -> Result<(Vec<Task>, Option<String>), Error> {
     let context = active_context(source)?;
-    let mut args = vec!["limit:0", "export", "next"];
+    let mut next = vec!["limit:0", "export", "next"];
+    let mut completed = vec!["status:completed", "export"];
     if let Some(filter) = context.as_ref().and_then(|context| context.filter.as_ref()) {
-        args.insert(0, filter);
+        next.insert(0, filter);
+        completed.insert(0, filter);
     }
-    let mut tasks = export(source, &args)?;
+    let mut tasks = export(source, &next)?;
+    let mut completed = export(source, &completed)?;
+    // The user can redefine `next` to list completed Tasks itself.
+    let listed: HashSet<&str> = tasks.iter().map(|task| task.uuid.as_str()).collect();
+    completed.retain(|task| !listed.contains(task.uuid.as_str()));
+    completed.sort_by_key(|task| Reverse(task.end));
+    tasks.append(&mut completed);
     resolve_dependencies(source, &mut tasks)?;
     Ok((tasks, context.map(|context| context.name)))
 }
@@ -451,10 +471,11 @@ fn resolve_dependencies(source: &Source, tasks: &mut [Task]) -> Result<(), Error
             .iter()
             .filter_map(|uuid| known.get(uuid).cloned())
             .collect();
-        task.blocked = task
-            .dependencies
-            .iter()
-            .any(|dependency| !dependency.finished());
+        task.blocked = !task.completed()
+            && task
+                .dependencies
+                .iter()
+                .any(|dependency| !dependency.finished());
     }
     Ok(())
 }

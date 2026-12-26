@@ -136,10 +136,71 @@ fn lists_every_task_that_next_lists_in_its_order() {
     fixture.add(&["wait:2099-01-01", "waiting"]);
     fixture.task(&["1", "done"]);
 
-    let listed = uuids(&fixture.refresh());
+    let mut state = fixture.refresh();
+    state.tasks.retain(|task| !task.completed());
+    let listed = uuids(&state);
 
     assert_eq!(listed.len(), 29);
     assert_eq!(listed, fixture.next());
+}
+
+fn descriptions(state: &State) -> Vec<&str> {
+    let tasks = state.tasks.iter();
+    tasks.map(|task| task.description.as_str()).collect()
+}
+
+#[test]
+fn lists_completed_tasks_after_the_open_ones_the_last_completed_first() {
+    let fixture = Fixture::new();
+    for description in ["open", "older", "newer", "deleted"] {
+        fixture.add(&[description]);
+    }
+    fixture.task(&["2", "done", "end:2026-01-01T09:00"]);
+    fixture.task(&["3", "done", "end:2026-01-02T09:00"]);
+    fixture.task(&["4", "delete"]);
+
+    let state = fixture.refresh();
+
+    assert_eq!(descriptions(&state), ["open", "newer", "older"]);
+    let completed: Vec<bool> = state.tasks.iter().map(Task::completed).collect();
+    assert_eq!(completed, [false, true, true]);
+    let end = task(&state, "older").end.expect("a time");
+    assert_eq!(end.format("%Y-%m-%d %H:%M").to_string(), "2026-01-01 09:00");
+}
+
+#[test]
+fn the_context_narrows_completed_tasks_too() {
+    let fixture = Fixture::new();
+    fixture.add(&["+a", "inside"]);
+    fixture.add(&["+b", "also inside"]);
+    fixture.add(&["outside"]);
+    fixture.task(&["1-3", "done"]);
+    fixture.task(&["context", "define", "ab", "+a or +b"]);
+    fixture.task(&["context", "ab"]);
+
+    let state = fixture.refresh();
+    let mut listed = descriptions(&state);
+
+    listed.sort_unstable();
+    assert_eq!(listed, ["also inside", "inside"]);
+}
+
+#[test]
+fn lists_a_completed_task_once_when_next_lists_it_as_well() {
+    let fixture = Fixture::new();
+    write_taskrc(
+        fixture.dir.path(),
+        "report.next.filter=status.not:deleted\n",
+    );
+    fixture.add(&["open"]);
+    fixture.add(&["finished"]);
+    fixture.task(&["2", "done"]);
+
+    let state = fixture.refresh();
+    let mut listed = descriptions(&state);
+
+    listed.sort_unstable();
+    assert_eq!(listed, ["finished", "open"]);
 }
 
 #[test]
@@ -238,6 +299,8 @@ fn marks_active_and_blocked_tasks() {
     fixture.add(&["finished"]);
     fixture.add(&["depends:5", "freed"]);
     fixture.task(&["5", "done"]);
+    fixture.add(&["depends:1", "finished early"]);
+    fixture.task(&["finished early", "done"]);
 
     let state = fixture.refresh();
 
@@ -249,6 +312,7 @@ fn marks_active_and_blocked_tasks() {
     assert_eq!(marks("blocked"), (false, true));
     assert_eq!(marks("blocked by waiting"), (false, true));
     assert_eq!(marks("freed"), (false, false));
+    assert_eq!(marks("finished early"), (false, false));
 }
 
 #[test]

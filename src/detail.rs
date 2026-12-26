@@ -96,6 +96,7 @@ fn attributes(task: &Task, cx: &App) -> impl IntoElement {
         ("시작", date(task.start)),
         ("생성", date(task.entry)),
         ("수정", date(task.modified)),
+        ("완료", date(task.end)),
         ("UUID", Some(uuid)),
     ];
     DescriptionList::horizontal()
