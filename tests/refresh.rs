@@ -231,3 +231,77 @@ fn a_failed_read_says_why_instead_of_looking_empty() {
     let error = state.error.expect("an error");
     assert!(error.contains("rc file"), "{error}");
 }
+
+#[test]
+fn reads_every_annotation_with_its_line_breaks() {
+    let fixture = Fixture::new();
+    fixture.add(&["annotated"]);
+    let body = "## 제목\n\n- 첫째 줄\n  들여쓴 줄";
+    fixture.task(&["1", "annotate", "--", body]);
+    fixture.task(&["1", "annotate", "--", "comment"]);
+
+    let state = fixture.refresh();
+
+    let annotations: Vec<&str> = task(&state, "annotated")
+        .annotations
+        .iter()
+        .map(|annotation| annotation.description.as_str())
+        .collect();
+    assert_eq!(annotations, [body, "comment"]);
+}
+
+#[test]
+fn says_what_each_dependency_is_even_when_it_is_not_listed() {
+    let fixture = Fixture::new();
+    fixture.add(&["listed"]);
+    fixture.add(&["wait:2099-01-01", "waiting"]);
+    fixture.add(&["finished"]);
+    fixture.add(&["depends:1,2,3", "dependent"]);
+    fixture.task(&["3", "done"]);
+
+    let state = fixture.refresh();
+
+    let mut dependencies: Vec<(&str, &str)> = task(&state, "dependent")
+        .dependencies
+        .iter()
+        .map(|dependency| (dependency.description.as_str(), dependency.status.as_str()))
+        .collect();
+    dependencies.sort_unstable();
+    assert_eq!(
+        dependencies,
+        [
+            ("finished", "completed"),
+            ("listed", "pending"),
+            ("waiting", "pending"),
+        ]
+    );
+    assert!(task(&state, "listed").dependencies.is_empty());
+}
+
+#[test]
+fn reads_the_dates_in_local_time() {
+    let fixture = Fixture::new();
+    fixture.add(&[
+        "entry:2027-01-01T08:00",
+        "scheduled:2027-01-03T10:00",
+        "until:2099-01-04T11:00",
+        "dated",
+    ]);
+    fixture.task(&["1", "modify", "start:2027-01-02T09:00"]);
+    fixture.add(&["wait:2020-01-05T12:00", "waited"]);
+
+    let state = fixture.refresh();
+
+    let local = |date: Option<chrono::DateTime<chrono::Local>>| {
+        date.map(|date| date.format("%Y-%m-%d %H:%M").to_string())
+    };
+    let dated = task(&state, "dated");
+    assert_eq!(local(dated.entry).as_deref(), Some("2027-01-01 08:00"));
+    assert_eq!(local(dated.start).as_deref(), Some("2027-01-02 09:00"));
+    assert_eq!(local(dated.scheduled).as_deref(), Some("2027-01-03 10:00"));
+    assert_eq!(local(dated.until).as_deref(), Some("2099-01-04 11:00"));
+    assert!(dated.modified.is_some());
+    assert_eq!(dated.wait, None);
+    let waited = task(&state, "waited");
+    assert_eq!(local(waited.wait).as_deref(), Some("2020-01-05 12:00"));
+}

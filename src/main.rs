@@ -1,8 +1,10 @@
 // Release builds on Windows open no console window behind the app.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod detail;
+
 use gpui_kit::component::{
-    ActiveTheme as _,
+    ActiveTheme as _, SelectionKey, h_flex,
     table::{Column, DataTable, TableDelegate, TableState},
     v_flex,
 };
@@ -34,6 +36,11 @@ impl TableDelegate for TaskRows {
             ("urgency", "Urgency", 80.),
         ][col];
         Column::new(key, name).width(px(width))
+    }
+
+    /// Keeps the selection on its Task when a refresh reorders the rows.
+    fn row_key(&self, row: usize, _: &App) -> Option<SelectionKey> {
+        Some(SharedString::from(self.0[row].uuid.clone()).into())
     }
 
     fn render_td(
@@ -72,13 +79,18 @@ struct Taskfactory {
 
 impl Taskfactory {
     fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let table = cx.new(|cx| TableState::new(TaskRows(Vec::new()), window, cx));
+        // Focused from the start, so that the arrow keys select rows right away.
+        table.focus_handle(cx).focus(window, cx);
+        // Redraws the detail panel when the selection moves.
+        cx.observe(&table, |_, _, cx| cx.notify()).detach();
         let mut this = Self {
             source: Source {
                 task: "task".into(),
             },
             state: State::default(),
             loading: false,
-            table: cx.new(|cx| TableState::new(TaskRows(Vec::new()), window, cx)),
+            table,
         };
         this.load(cx);
         this
@@ -115,6 +127,11 @@ impl Render for Taskfactory {
         } else {
             None
         };
+        let selected = self
+            .table
+            .read(cx)
+            .selected_row()
+            .and_then(|row| self.state.tasks.get(row));
         v_flex()
             .size_full()
             .p_2()
@@ -124,7 +141,14 @@ impl Render for Taskfactory {
             .children(self.state.error.clone())
             .children(notice)
             .when(!empty, |view| {
-                view.child(div().flex_1().min_h_0().child(DataTable::new(&self.table)))
+                view.child(
+                    h_flex()
+                        .flex_1()
+                        .min_h_0()
+                        .items_stretch()
+                        .child(div().flex_1().min_w_0().child(DataTable::new(&self.table)))
+                        .child(detail::panel(selected, cx)),
+                )
             })
     }
 }

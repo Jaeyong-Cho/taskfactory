@@ -1,6 +1,6 @@
 //! Reads the Tasks of a Source. Independent of GPUI.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 
@@ -41,24 +41,56 @@ pub struct Task {
     pub priority: String,
     #[serde(default, deserialize_with = "local_time")]
     pub due: Option<DateTime<Local>>,
+    #[serde(default, deserialize_with = "local_time")]
+    pub entry: Option<DateTime<Local>>,
+    #[serde(default, deserialize_with = "local_time")]
+    pub modified: Option<DateTime<Local>>,
+    #[serde(default, deserialize_with = "local_time")]
+    pub start: Option<DateTime<Local>>,
+    #[serde(default, deserialize_with = "local_time")]
+    pub wait: Option<DateTime<Local>>,
+    #[serde(default, deserialize_with = "local_time")]
+    pub scheduled: Option<DateTime<Local>>,
+    #[serde(default, deserialize_with = "local_time")]
+    pub until: Option<DateTime<Local>>,
     pub urgency: f64,
+    /// In the order they were added.
+    #[serde(default)]
+    pub annotations: Vec<Annotation>,
     /// Whether it depends on a Task that is neither completed nor deleted.
     #[serde(skip)]
     pub blocked: bool,
-    start: Option<String>,
+    /// The Tasks it depends on, listed or not.
+    #[serde(skip)]
+    pub dependencies: Vec<Dependency>,
     status: String,
     #[serde(default)]
     depends: Vec<String>,
+}
+
+#[derive(Clone, Deserialize)]
+pub struct Annotation {
+    /// May span several lines.
+    pub description: String,
+}
+
+#[derive(Clone)]
+pub struct Dependency {
+    pub description: String,
+    /// As the Source reports it, such as `pending` (also while waiting) or `completed`.
+    pub status: String,
+}
+
+impl Dependency {
+    fn finished(&self) -> bool {
+        matches!(self.status.as_str(), "completed" | "deleted")
+    }
 }
 
 impl Task {
     /// Whether someone has started it.
     pub fn active(&self) -> bool {
         self.start.is_some()
-    }
-
-    fn finished(&self) -> bool {
-        matches!(self.status.as_str(), "completed" | "deleted")
     }
 }
 
@@ -84,11 +116,11 @@ pub fn refresh(previous: State, source: &Source) -> State {
 
 fn read(source: &Source) -> Result<Vec<Task>, String> {
     let mut tasks = export(source, &["limit:0", "export", "next"])?;
-    mark_blocked(source, &mut tasks)?;
+    resolve_dependencies(source, &mut tasks)?;
     Ok(tasks)
 }
 
-fn mark_blocked(source: &Source, tasks: &mut [Task]) -> Result<(), String> {
+fn resolve_dependencies(source: &Source, tasks: &mut [Task]) -> Result<(), String> {
     // A dependency can be left out of the list, for example because it is waiting.
     let listed: HashSet<&str> = tasks.iter().map(|task| task.uuid.as_str()).collect();
     let mut unlisted: Vec<&str> = tasks
@@ -107,14 +139,27 @@ fn mark_blocked(source: &Source, tasks: &mut [Task]) -> Result<(), String> {
         export(source, &unlisted)?
     };
 
-    let unfinished: HashSet<String> = tasks
+    let known: HashMap<String, Dependency> = tasks
         .iter()
         .chain(&others)
-        .filter(|task| !task.finished())
-        .map(|task| task.uuid.clone())
+        .map(|task| {
+            let dependency = Dependency {
+                description: task.description.clone(),
+                status: task.status.clone(),
+            };
+            (task.uuid.clone(), dependency)
+        })
         .collect();
     for task in tasks {
-        task.blocked = task.depends.iter().any(|uuid| unfinished.contains(uuid));
+        task.dependencies = task
+            .depends
+            .iter()
+            .filter_map(|uuid| known.get(uuid).cloned())
+            .collect();
+        task.blocked = task
+            .dependencies
+            .iter()
+            .any(|dependency| !dependency.finished());
     }
     Ok(())
 }
