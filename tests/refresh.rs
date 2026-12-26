@@ -30,18 +30,17 @@ impl Fixture {
         fs::create_dir(&data).unwrap();
         write_taskrc(root, "");
         let script = root.join("task");
-        fs::write(
+        write_script(
             &script,
-            format!(
-                "#!/bin/sh\nTASKRC='{0}/taskrc' TASKDATA='{0}/data' exec task \"$@\"\n",
+            &format!(
+                "TASKRC='{0}/taskrc' TASKDATA='{0}/data' exec task \"$@\"",
                 root.display()
             ),
-        )
-        .unwrap();
-        fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
+        );
         let config = Config {
             file: root.join("config.toml"),
             local_task: Some(script.clone()),
+            home: None,
             ssh: "ssh".into(),
             timeout: Duration::from_secs(20),
         };
@@ -71,8 +70,7 @@ impl Fixture {
 
     fn stand_in_for_ssh(&mut self, script: &str) {
         let ssh = self.dir.path().join("ssh");
-        fs::write(&ssh, format!("#!/bin/sh\n{script}\n")).unwrap();
-        fs::set_permissions(&ssh, fs::Permissions::from_mode(0o755)).unwrap();
+        write_script(&ssh, script);
         self.config.ssh = ssh;
     }
 
@@ -107,6 +105,12 @@ impl Fixture {
     fn refresh(&self) -> State {
         refresh(State::default(), &self.config)
     }
+}
+
+/// An executable shell script at `path`.
+fn write_script(path: &Path, body: &str) {
+    fs::write(path, format!("#!/bin/sh\n{body}\n")).unwrap();
+    fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
 }
 
 fn write_taskrc(root: &Path, extra: &str) {
@@ -175,8 +179,7 @@ fn leaves_a_database_with_recurring_tasks_unchanged_and_runs_no_hook() {
     let marker = fixture.dir.path().join("hook-ran");
     for event in ["on-launch", "on-exit"] {
         let hook = fixture.dir.path().join("hooks").join(event);
-        fs::write(&hook, format!("#!/bin/sh\ntouch '{}'\n", marker.display())).unwrap();
-        fs::set_permissions(&hook, fs::Permissions::from_mode(0o755)).unwrap();
+        write_script(&hook, &format!("touch '{}'", marker.display()));
     }
     let before = database(&fixture);
 
@@ -308,7 +311,7 @@ fn says_that_task_was_not_found() {
 #[test]
 fn says_that_the_output_could_not_be_understood() {
     let fixture = Fixture::new();
-    fs::write(&fixture.program, "#!/bin/sh\necho 'not json'\n").unwrap();
+    write_script(&fixture.program, "echo 'not json'");
 
     let error = fixture.refresh().error.expect("an error");
 
@@ -569,4 +572,44 @@ fn gives_up_on_a_source_that_does_not_answer() {
 
     assert_eq!(error.kind, ErrorKind::Timeout);
     assert!(started.elapsed() < Duration::from_secs(10));
+}
+
+#[test]
+fn a_task_path_under_the_home_directory_is_found_on_the_host() {
+    let mut fixture = Fixture::new();
+    fixture.add(&["remote"]);
+    let renamed = fixture.dir.path().join("it's $HOME task");
+    fs::rename(&fixture.program, &renamed).unwrap();
+    fixture.program = renamed;
+    fixture.over_ssh("host");
+    fs::write(
+        &fixture.config.file,
+        "host = 'host'\ntask = \"~/it's $HOME task\"\n",
+    )
+    .unwrap();
+    // The host has a home directory of its own.
+    let home = fixture.dir.path().display();
+    fixture.stand_in_for_ssh(&format!(
+        "while [ \"$1\" != -- ]; do shift; done\nshift 2\nHOME='{home}' exec sh -c \"$*\""
+    ));
+
+    let state = fixture.refresh();
+
+    assert_eq!(state.error, None);
+    assert_eq!(uuids(&state), fixture.next());
+}
+
+#[test]
+fn a_task_path_under_the_home_directory_is_found_on_this_computer() {
+    let mut fixture = Fixture::new();
+    fixture.add(&["local"]);
+    fixture.config.home = Some(fixture.dir.path().to_path_buf());
+    fs::write(&fixture.config.file, "task = '~/task'\n").unwrap();
+    // Only the configuration file leads to the database.
+    fixture.config.local_task = Some("no-task".into());
+
+    let state = fixture.refresh();
+
+    assert_eq!(state.error, None);
+    assert_eq!(uuids(&state), fixture.next());
 }

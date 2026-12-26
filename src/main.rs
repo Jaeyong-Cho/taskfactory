@@ -16,6 +16,59 @@ use taskfactory::refresh::{self, Config, ErrorKind, State};
 
 actions!(taskfactory, [Quit, Refresh]);
 
+struct TableColumn {
+    key: &'static str,
+    name: &'static str,
+    /// Until the user resizes it.
+    width: f32,
+    text: fn(&refresh::Task) -> String,
+}
+
+const COLUMNS: [TableColumn; 7] = [
+    TableColumn {
+        key: "state",
+        name: "상태",
+        width: 110.,
+        text: |task| task.state_label().into(),
+    },
+    TableColumn {
+        key: "description",
+        name: "설명",
+        width: 420.,
+        text: |task| task.description.clone(),
+    },
+    TableColumn {
+        key: "project",
+        name: "프로젝트",
+        width: 160.,
+        text: |task| task.project.clone(),
+    },
+    TableColumn {
+        key: "tags",
+        name: "태그",
+        width: 160.,
+        text: |task| task.tags.join(", "),
+    },
+    TableColumn {
+        key: "priority",
+        name: "우선순위",
+        width: 80.,
+        text: |task| task.priority.clone(),
+    },
+    TableColumn {
+        key: "due",
+        name: "마감",
+        width: 150.,
+        text: |task| task.due.map_or_else(String::new, detail::date_time),
+    },
+    TableColumn {
+        key: "urgency",
+        name: "Urgency",
+        width: 80.,
+        text: |task| format!("{:.1}", task.urgency),
+    },
+];
+
 struct TaskRows {
     tasks: Vec<refresh::Task>,
     /// The column widths the user has set; empty until a column is resized.
@@ -24,7 +77,7 @@ struct TaskRows {
 
 impl TableDelegate for TaskRows {
     fn columns_count(&self, _: &App) -> usize {
-        7
+        COLUMNS.len()
     }
 
     fn rows_count(&self, _: &App) -> usize {
@@ -32,17 +85,9 @@ impl TableDelegate for TaskRows {
     }
 
     fn column(&self, col: usize, _: &App) -> Column {
-        let (key, name, width) = [
-            ("state", "상태", 110.),
-            ("description", "설명", 420.),
-            ("project", "프로젝트", 160.),
-            ("tags", "태그", 160.),
-            ("priority", "우선순위", 80.),
-            ("due", "마감", 150.),
-            ("urgency", "Urgency", 80.),
-        ][col];
-        let width = self.widths.get(col).copied().unwrap_or(px(width));
-        Column::new(key, name).width(width)
+        let column = &COLUMNS[col];
+        let width = self.widths.get(col).copied().unwrap_or(px(column.width));
+        Column::new(column.key, column.name).width(width)
     }
 
     /// Keeps the selection on its Task when a refresh reorders the rows.
@@ -57,23 +102,7 @@ impl TableDelegate for TaskRows {
         _: &mut Window,
         _: &mut Context<TableState<Self>>,
     ) -> impl IntoElement {
-        let task = &self.tasks[row];
-        div().child(match col {
-            0 => match (task.active(), task.blocked) {
-                (true, true) => "진행 중, 막힘".into(),
-                (true, false) => "진행 중".into(),
-                (false, true) => "막힘".into(),
-                (false, false) => String::new(),
-            },
-            1 => task.description.clone(),
-            2 => task.project.clone(),
-            3 => task.tags.join(", "),
-            4 => task.priority.clone(),
-            5 => task
-                .due
-                .map_or_else(String::new, |due| due.format("%Y-%m-%d %H:%M").to_string()),
-            _ => format!("{:.1}", task.urgency),
-        })
+        div().child((COLUMNS[col].text)(&self.tasks[row]))
     }
 }
 
@@ -155,6 +184,7 @@ fn config() -> Config {
             .join("config.toml"),
         // Windows has no native `task`.
         local_task: (!cfg!(windows)).then(|| "task".into()),
+        home: dirs::home_dir(),
         ssh: "ssh".into(),
         timeout: Duration::from_secs(30),
     }

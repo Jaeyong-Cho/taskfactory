@@ -34,15 +34,27 @@ pub struct Config {
     /// The `task` to run on this computer when the file names no host. `None` where there is
     /// none to run.
     pub local_task: Option<PathBuf>,
+    /// What `~/` in the local `task` path stands for.
+    pub home: Option<PathBuf>,
     /// The `ssh` program.
     pub ssh: PathBuf,
     /// How long one run of `ssh` or `task` may take.
     pub timeout: Duration,
 }
 
+impl Config {
+    /// `path` as a shell on this computer would read a leading `~/`.
+    fn expand(&self, path: &str) -> PathBuf {
+        match (path.strip_prefix("~/"), &self.home) {
+            (Some(rest), Some(home)) => home.join(rest),
+            _ => path.into(),
+        }
+    }
+}
+
 #[derive(Default, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct File {
+struct SourceSettings {
     host: Option<String>,
     task: Option<String>,
 }
@@ -69,13 +81,13 @@ impl Source {
     fn of(config: &Config) -> Result<Self, Error> {
         let path = config.file.display().to_string();
         let bad = |said: &dyn fmt::Display| Error::new(ErrorKind::BadConfig, &path, said);
-        let file: Option<File> = match fs::read_to_string(&config.file) {
+        let settings: Option<SourceSettings> = match fs::read_to_string(&config.file) {
             // Its message names the line and shows it.
             Ok(text) => Some(toml::from_str(&text).map_err(|error| bad(&error))?),
             Err(error) if error.kind() == io::ErrorKind::NotFound => None,
             Err(error) => return Err(bad(&error)),
         };
-        let File { host, task } = file.unwrap_or_default();
+        let SourceSettings { host, task } = settings.unwrap_or_default();
         for (key, value) in [("host", &host), ("task", &task)] {
             if value.as_ref().is_some_and(|value| value.trim().is_empty()) {
                 return Err(bad(&format!("`{key}`의 값이 비어 있습니다.")));
@@ -87,7 +99,10 @@ impl Source {
                 let task = task.unwrap_or_else(|| "task".into());
                 (task.into(), Some(Ssh { program, host }))
             }
-            (None, Some(local)) => (task.map_or_else(|| local.clone(), PathBuf::from), None),
+            (None, Some(local)) => {
+                let task = task.map_or_else(|| local.clone(), |task| config.expand(&task));
+                (task, None)
+            }
             (None, None) => {
                 return Err(Error::new(ErrorKind::NotConfigured, &path, &EXAMPLE));
             }
@@ -107,11 +122,14 @@ impl Source {
         };
         // `ssh` hands the remote shell one line, so each word is quoted for it.
         let task = self.task.to_string_lossy();
-        let remote: Vec<String> = [task.as_ref()]
+        // The remote shell expands `~` only if it is left unquoted.
+        let program = match task.strip_prefix("~/") {
+            Some(rest) => format!("~/{}", quote(rest)),
+            None => quote(&task),
+        };
+        let remote: Vec<String> = [program]
             .into_iter()
-            .chain(READ_ONLY)
-            .chain(args.iter().copied())
-            .map(quote)
+            .chain(READ_ONLY.into_iter().chain(args.iter().copied()).map(quote))
             .collect();
         let mut command = Command::new(&ssh.program);
         // No password prompt to wait at, and no terminal.
@@ -261,7 +279,7 @@ pub struct Task {
     /// The Tasks it depends on, listed or not.
     #[serde(skip)]
     pub dependencies: Vec<Dependency>,
-    status: String,
+    status: Status,
     #[serde(default)]
     depends: Vec<String>,
 }
@@ -275,13 +293,36 @@ pub struct Annotation {
 #[derive(Clone)]
 pub struct Dependency {
     pub description: String,
-    /// As the Source reports it, such as `pending` (also while waiting) or `completed`.
-    pub status: String,
+    pub status: Status,
+}
+
+#[derive(Clone, Copy, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Status {
+    /// Also while waiting, since Taskwarrior 2.6.
+    Pending,
+    Waiting,
+    Completed,
+    Deleted,
+    Recurring,
+}
+
+impl Status {
+    /// As the Source reports it.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Pending => "pending",
+            Self::Waiting => "waiting",
+            Self::Completed => "completed",
+            Self::Deleted => "deleted",
+            Self::Recurring => "recurring",
+        }
+    }
 }
 
 impl Dependency {
     fn finished(&self) -> bool {
-        matches!(self.status.as_str(), "completed" | "deleted")
+        matches!(self.status, Status::Completed | Status::Deleted)
     }
 }
 
@@ -289,6 +330,16 @@ impl Task {
     /// Whether someone has started it.
     pub fn active(&self) -> bool {
         self.start.is_some()
+    }
+
+    /// Whether it is active, blocked, both or neither, in words.
+    pub fn state_label(&self) -> &'static str {
+        match (self.active(), self.blocked) {
+            (true, true) => "진행 중, 막힘",
+            (true, false) => "진행 중",
+            (false, true) => "막힘",
+            (false, false) => "",
+        }
     }
 }
 
@@ -318,24 +369,30 @@ pub fn refresh(previous: State, config: &Config) -> State {
 }
 
 fn read(source: &Source) -> Result<(Vec<Task>, Option<String>), Error> {
-    let (context, filter) = active_context(source)?;
+    let context = active_context(source)?;
     let mut args = vec!["limit:0", "export", "next"];
-    if let Some(filter) = &filter {
+    if let Some(filter) = context.as_ref().and_then(|context| context.filter.as_ref()) {
         args.insert(0, filter);
     }
     let mut tasks = export(source, &args)?;
     resolve_dependencies(source, &mut tasks)?;
-    Ok((tasks, context))
+    Ok((tasks, context.map(|context| context.name)))
 }
 
-/// The name of the active Context and the filter it puts on the `next` report. `export`
-/// ignores the Context, so the filter has to be passed to it.
-fn active_context(source: &Source) -> Result<(Option<String>, Option<String>), Error> {
+/// The active Context.
+struct Context {
+    name: String,
+    /// What it narrows the `next` report to, if it does.
+    filter: Option<String>,
+}
+
+/// `export` ignores the Context, so its filter has to be passed to it.
+fn active_context(source: &Source) -> Result<Option<Context>, Error> {
     let output = run(source, &["_show"])?;
     let text = String::from_utf8_lossy(&output);
     let config: HashMap<&str, &str> = text.lines().filter_map(|l| l.split_once('=')).collect();
     let Some(&name) = config.get("context").filter(|name| !name.is_empty()) else {
-        return Ok((None, None));
+        return Ok(None);
     };
     // A Context defined by an older `task` has no `.read` and filters reads as it is.
     let filter = config
@@ -344,7 +401,8 @@ fn active_context(source: &Source) -> Result<(Option<String>, Option<String>), E
         .filter(|filter| !filter.is_empty() && config.get("report.next.context") != Some(&"0"))
         // Parentheses keep an `or` from escaping the report's own filter.
         .map(|filter| format!("({filter})"));
-    Ok((Some(name.to_string()), filter))
+    let name = name.to_string();
+    Ok(Some(Context { name, filter }))
 }
 
 fn resolve_dependencies(source: &Source, tasks: &mut [Task]) -> Result<(), Error> {
@@ -372,7 +430,7 @@ fn resolve_dependencies(source: &Source, tasks: &mut [Task]) -> Result<(), Error
         .map(|task| {
             let dependency = Dependency {
                 description: task.description.clone(),
-                status: task.status.clone(),
+                status: task.status,
             };
             (task.uuid.clone(), dependency)
         })
