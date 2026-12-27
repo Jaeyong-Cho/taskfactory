@@ -37,9 +37,10 @@ pub enum View {
 pub enum Frame {
     /// At the window's end, this wide.
     Beside(Pixels),
-    /// Over the whole window, saying what the hidden rest of it would.
+    /// In the place of the table, saying what the toolbar and the table would.
     Full {
-        loading: bool,
+        /// `None` while the side panel shows it.
+        loading: Option<bool>,
         error: Option<String>,
     },
 }
@@ -92,7 +93,10 @@ pub fn panel(
         }));
     let (width, icon, error) = match frame {
         Frame::Beside(width) => (Some(width), None, None),
-        Frame::Full { loading, error } => (None, Some(theme::app_icon(loading, cx)), error),
+        Frame::Full { loading, error } => {
+            let icon = loading.map(|loading| theme::app_icon(loading, cx));
+            (None, icon, error)
+        }
     };
     let full = width.is_none();
     let resize = Button::new("detail-full")
@@ -117,7 +121,7 @@ pub fn panel(
             };
             cx.notify();
         }));
-    // Its own title bar, the panel ending the window or being all of it.
+    // Its own title bar, the panel ending the window.
     let title_bar = TitleBar::new()
         .children(icon)
         .child(div().flex_1())

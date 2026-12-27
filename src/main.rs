@@ -580,6 +580,10 @@ impl Taskfactory {
         self.page = 0;
         self.turned = true;
         self.selecting = None;
+        // The rows are what the user now looks for.
+        if self.detail == detail::View::Full {
+            self.detail = detail::View::Beside;
+        }
         self.show_rows(cx);
     }
 
@@ -721,7 +725,7 @@ impl Render for Taskfactory {
         let empty = self.rows.is_empty();
         let selected = table.selected_row().and_then(|row| tasks.get(row));
         let detailed = selected.filter(|_| self.detail != detail::View::Closed);
-        // The detail panel alone fills the window.
+        // The detail panel takes the table's place.
         let full = detailed.is_some() && self.detail == detail::View::Full;
         // Stays when the `Filter` leaves no rows, being the way back.
         // Also before anything is read, to get away from a machine that cannot be.
@@ -944,7 +948,10 @@ impl Render for Taskfactory {
         // Spans the window's height like the side panel.
         let detail = detailed.map(|task| {
             let frame = if full {
-                detail::Frame::Full { loading, error }
+                detail::Frame::Full {
+                    loading: (!side_shown).then_some(loading),
+                    error,
+                }
             } else {
                 let width = self.layout.detail_width;
                 detail::Frame::Beside(width.map_or(px(detail::DEFAULT_WIDTH), px))
@@ -988,7 +995,8 @@ impl Render for Taskfactory {
                 MouseButton::Navigate(NavigationDirection::Back),
                 cx.listener(|this, _, window, cx| this.back(window, cx)),
             )
-            .when(!full, |root| root.children(side).child(main))
+            .children(side)
+            .when(!full, |root| root.child(main))
             .children(detail)
     }
 }
