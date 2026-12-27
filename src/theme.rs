@@ -165,7 +165,7 @@ pub const ACTIVE: u32 = 0x23831e;
 pub const IDLE: u32 = 0xa5a29b;
 
 /// Whether the Task is completed, active, blocked, both of these or none, as a colored circle.
-/// The ring shows how many dependencies are finished, full without any. An active Task without any has a rotating arc of the same size instead.
+/// The ring shows how many dependencies are finished, full without any. An active Task has a rotating arc of the same size instead.
 /// Beside it stand the finished and all dependencies in numbers, if there are any.
 pub fn state_circle(task: &Task) -> impl IntoElement {
     // Brighter than Token's text colors, which are too dark to tell apart in a circle.
@@ -186,7 +186,7 @@ pub fn state_circle(task: &Task) -> impl IntoElement {
                 task.summary.uuid
             )))
             .color(Hsla::from(color))
-            .loading(task.summary.active() && progress.is_none())
+            .loading(task.summary.active())
             .value(progress.map_or(100., |(done, total)| done as f32 / total as f32 * 100.))
             .size_4(),
         )
