@@ -23,7 +23,7 @@ struct Fold {
 
 const MIN_WIDTH: f32 = 120.;
 const MAX_WIDTH: f32 = 400.;
-pub const DEFAULT_WIDTH: f32 = 200.;
+pub const DEFAULT_WIDTH: f32 = 240.;
 
 /// The drag of a panel's edge. It draws nothing: the edge itself follows the pointer.
 #[derive(Clone)]

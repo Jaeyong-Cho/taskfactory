@@ -22,11 +22,16 @@ use taskfactory::refresh::{Annotation, Config, Dependency, Summary, Task};
 
 const MIN_WIDTH: f32 = 280.;
 const MAX_WIDTH: f32 = 800.;
-pub const DEFAULT_WIDTH: f32 = 420.;
+pub const DEFAULT_WIDTH: f32 = 480.;
 
 /// The panel's width with its edge dragged to `x`, the panel ending at `window` width.
 pub fn dragged_width(x: Pixels, window: Pixels) -> Pixels {
-    (window - x).clamp(px(MIN_WIDTH), px(MAX_WIDTH))
+    clamped_width(window - x)
+}
+
+/// `width` brought within what the panel can be.
+pub fn clamped_width(width: Pixels) -> Pixels {
+    width.clamp(px(MIN_WIDTH), px(MAX_WIDTH))
 }
 
 pub fn panel(

@@ -9,6 +9,7 @@ mod theme;
 
 use std::collections::HashSet;
 use std::mem;
+use std::path::PathBuf;
 use std::time::Duration;
 
 use chrono::{DateTime, Local};
@@ -25,6 +26,7 @@ use gpui_kit::component::{
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use taskfactory::filter::Filter;
+use taskfactory::layout::Layout;
 use taskfactory::refresh::{self, Config, ErrorKind, PAGE_SIZE, State};
 use taskfactory::stats::Period;
 use taskfactory::trail::Trail;
@@ -181,10 +183,10 @@ struct Taskfactory {
     side_open: bool,
     /// Selecting a Task opens the detail panel. It shows only while the table has that Task.
     detail_open: bool,
-    /// Of the side panel, until the user drags its edge.
-    side_width: Pixels,
-    /// Of the detail panel, until the user drags its edge.
-    detail_width: Pixels,
+    /// The widths of the panels whose edge the user has dragged, now or in an earlier run.
+    layout: Layout,
+    /// Whether an edge was dragged in this run, so that `layout` is to be saved.
+    resized: bool,
     table: Entity<TableState<TaskRows>>,
     search: Entity<InputState>,
     /// The UUIDs of the Tasks the `Filter` shows, in order.
@@ -236,6 +238,16 @@ impl Taskfactory {
             }
         })
         .detach();
+        let mut layout = layout_file()
+            .map(|file| Layout::load(&file))
+            .unwrap_or_default();
+        let within = |width: Option<f32>, clamp: fn(Pixels) -> Pixels| {
+            width
+                .filter(|width| width.is_finite())
+                .map(|width| f32::from(clamp(px(width))))
+        };
+        layout.side_width = within(layout.side_width, sidebar::dragged_width);
+        layout.detail_width = within(layout.detail_width, detail::clamped_width);
         let mut this = Self {
             config: config(),
             state: State::default(),
@@ -252,8 +264,8 @@ impl Taskfactory {
             unfolded: HashSet::from(["machines".to_owned()]),
             side_open: true,
             detail_open: false,
-            side_width: px(sidebar::DEFAULT_WIDTH),
-            detail_width: px(detail::DEFAULT_WIDTH),
+            layout,
+            resized: false,
             table,
             search,
             rows: Vec::new(),
@@ -272,6 +284,12 @@ impl Taskfactory {
         })
         .detach();
         this.load(cx);
+        // Not on drop: a drag released outside the window never drops.
+        cx.on_app_quit(|this, _| {
+            this.save_layout();
+            std::future::ready(())
+        })
+        .detach();
         // Active Tasks' elapsed time moves on between refreshes.
         cx.spawn(async move |this, cx| {
             loop {
@@ -285,6 +303,18 @@ impl Taskfactory {
         })
         .detach();
         this
+    }
+
+    fn save_layout(&self) {
+        if !self.resized {
+            return;
+        }
+        let Some(file) = layout_file() else {
+            return;
+        };
+        if let Err(error) = self.layout.save(&file) {
+            eprintln!("{}: {error}", file.display());
+        }
     }
 
     /// Refreshes in the background, so that a slow Source does not freeze the window.
@@ -656,6 +686,16 @@ fn config() -> Config {
     }
 }
 
+/// Where the app keeps the panel widths. Not in `config.toml`, which is the user's own.
+/// `None` when the OS has no local data directory.
+fn layout_file() -> Option<PathBuf> {
+    Some(
+        dirs::data_local_dir()?
+            .join("taskfactory")
+            .join("layout.toml"),
+    )
+}
+
 impl Render for Taskfactory {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let table = self.table.read(cx);
@@ -884,7 +924,9 @@ impl Render for Taskfactory {
                 task,
                 summaries,
                 self.previous(cx),
-                self.detail_width,
+                self.layout
+                    .detail_width
+                    .map_or(px(detail::DEFAULT_WIDTH), px),
                 Local::now(),
                 &self.config,
                 cx,
@@ -896,7 +938,11 @@ impl Render for Taskfactory {
             } else {
                 0
             };
-            sidebar::panel(summaries.len() - hidden, self.side_width, self, cx)
+            let width = self
+                .layout
+                .side_width
+                .map_or(px(sidebar::DEFAULT_WIDTH), px);
+            sidebar::panel(summaries.len() - hidden, width, self, cx)
         });
         h_flex()
             .size_full()
@@ -907,12 +953,15 @@ impl Render for Taskfactory {
                 |this, e: &DragMoveEvent<sidebar::ResizeDrag>, window, cx| {
                     let x = e.event.position.x;
                     match e.drag(cx) {
-                        sidebar::ResizeDrag::Side => this.side_width = sidebar::dragged_width(x),
+                        sidebar::ResizeDrag::Side => {
+                            this.layout.side_width = Some(sidebar::dragged_width(x).into())
+                        }
                         sidebar::ResizeDrag::Detail => {
-                            this.detail_width =
-                                detail::dragged_width(x, window.viewport_size().width)
+                            let width = detail::dragged_width(x, window.viewport_size().width);
+                            this.layout.detail_width = Some(width.into())
                         }
                     }
+                    this.resized = true;
                     cx.notify();
                 },
             ))
