@@ -67,15 +67,22 @@ curl -fsSL https://raw.githubusercontent.com/Jaeyong-Cho/taskfactory/release/ins
 
 ## Install on Windows
 
-Run this command in PowerShell:
+1. Download `taskfactory-windows-x64-setup.exe` from the [latest release](https://github.com/Jaeyong-Cho/taskfactory/releases/latest).
+2. Run it. If Windows warns about an unknown publisher, click **More info**, then **Run anyway**. The program is not signed.
+
+It puts the app in `%LOCALAPPDATA%\Programs\taskfactory\taskfactory.exe` and adds it to the Start menu. It needs no administrator rights. To remove the app, use **Settings > Apps > Installed apps**.
+
+To update the app, use the [button in the app](#updates), or run a newer setup program. An update always installs to that directory, so an exe downloaded elsewhere stays behind and can be deleted.
+
+### Install with PowerShell
+
+This command puts the latest release in the same directory and in the Start menu, but not in the installed apps:
 
 ```powershell
 curl.exe -fsSL https://raw.githubusercontent.com/Jaeyong-Cho/taskfactory/release/install.ps1 | Out-String | iex
 ```
 
-[`install.ps1`](install.ps1) puts the latest release in `%LOCALAPPDATA%\Programs\taskfactory\taskfactory.exe` and adds it to the Start menu. To update the app, use the [button in the app](#updates), or run the command again. An update always installs to that directory, so an exe downloaded elsewhere stays behind and can be deleted.
-
-You can also download `taskfactory-windows-x64.exe` from the [latest release](https://github.com/Jaeyong-Cho/taskfactory/releases/latest) and run it.
+You can also download `taskfactory-windows-x64.exe` from the [latest release](https://github.com/Jaeyong-Cho/taskfactory/releases/latest) and run it without installing.
 
 The app shows the tasks of this computer right away. SSH hosts are optional, see [SSH hosts](#ssh-hosts).
 
