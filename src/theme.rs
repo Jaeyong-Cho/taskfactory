@@ -139,27 +139,32 @@ pub fn state_circle(task: &Task) -> impl IntoElement {
 /// The app's icon while something loads: the gear turns around the helmet, which stays upright.
 pub fn loading_gear(cx: &App) -> impl IntoElement {
     let turn = TimedTransformation::rotation(Duration::from_secs(3), Transformation::default());
-    div()
+    icon(gear(cx).with_timed_transformation(turn), cx)
         .id("loading")
         .role(Role::ProgressIndicator)
         .aria_label("불러오는 중")
-        .relative()
-        .size_5()
-        .child(
-            svg()
-                .data(include_bytes!("../assets/gear.svg"))
-                .size_full()
-                .text_color(cx.theme().foreground)
-                .with_timed_transformation(turn),
-        )
-        .child(
-            svg()
-                .data(include_bytes!("../assets/helmet.svg"))
-                .absolute()
-                .inset_0()
-                .size_full()
-                .text_color(cx.theme().background),
-        )
+}
+
+pub fn app_icon(cx: &App) -> impl IntoElement {
+    icon(gear(cx), cx)
+}
+
+fn gear(cx: &App) -> Svg {
+    svg()
+        .data(include_bytes!("../assets/gear.svg"))
+        .size_full()
+        .text_color(cx.theme().foreground)
+}
+
+fn icon(gear: impl IntoElement, cx: &App) -> Div {
+    div().relative().flex_shrink_0().size_5().child(gear).child(
+        svg()
+            .data(include_bytes!("../assets/helmet.svg"))
+            .absolute()
+            .inset_0()
+            .size_full()
+            .text_color(cx.theme().background),
+    )
 }
 
 #[cfg(test)]
