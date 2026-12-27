@@ -53,7 +53,7 @@ impl View {
         }
     }
 
-    /// In the colors of the task list's state circle.
+    /// In the colors of the task list's state circle, except the created Tasks, which are no state.
     fn series(self) -> &'static [Series] {
         match self {
             // The first sits at the base.
@@ -63,7 +63,7 @@ impl View {
                 ("대기", theme::IDLE, |w| w.waiting),
             ],
             View::PerSpan => &[
-                ("생성", theme::IDLE, |w| w.created),
+                ("생성", theme::CREATED, |w| w.created),
                 ("완료", theme::COMPLETED, |w| w.completed),
             ],
         }
