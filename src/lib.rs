@@ -6,3 +6,4 @@ pub mod setup;
 mod ssh_config;
 pub mod stats;
 pub mod trail;
+pub mod update;

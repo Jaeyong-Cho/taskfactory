@@ -15,7 +15,8 @@ download() { # download <asset>: into the work directory
   work=$(mktemp -d)
   trap 'hdiutil detach -quiet "$work/mnt" 2>/dev/null || true; rm -rf "$work"' EXIT
   echo 'Downloading taskfactory...'
-  curl -fL --progress-bar "$releases/$1" -o "$work/$1"
+  # Gives up on a download that has stalled for a minute.
+  curl -fL --progress-bar --speed-limit 1 --speed-time 60 "$releases/$1" -o "$work/$1"
 }
 
 install_macos() {
@@ -25,8 +26,11 @@ install_macos() {
   [[ $(sysctl -in hw.optional.arm64 2>/dev/null) == 1 ]] || fail 'taskfactory needs a Mac with Apple silicon.'
   download "$asset"
   hdiutil attach -quiet -nobrowse -readonly -mountpoint "$work/mnt" "$work/$asset"
+  # Copied aside first, so that a failed copy leaves the old app.
+  rm -rf "$app.new"
+  cp -R "$work/mnt/taskfactory.app" "$app.new"
   rm -rf "$app"
-  cp -R "$work/mnt/taskfactory.app" "$app"
+  mv "$app.new" "$app"
   echo "Installed $app"
 }
 

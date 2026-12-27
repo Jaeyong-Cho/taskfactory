@@ -31,6 +31,7 @@ use taskfactory::refresh::{self, Config, ErrorKind, PAGE_SIZE, State};
 use taskfactory::setup::Setup;
 use taskfactory::stats::Period;
 use taskfactory::trail::Trail;
+use taskfactory::update::{self, Version};
 
 actions!(taskfactory, [Quit, Refresh, Back]);
 
@@ -175,6 +176,16 @@ impl TableDelegate for TaskRows {
     }
 }
 
+/// Where the update to a newer release stands.
+enum Update {
+    None,
+    /// With why the last install of it failed.
+    Available(Version, Option<String>),
+    Installing,
+    /// With the path to restart from.
+    Installed(PathBuf),
+}
+
 struct Taskfactory {
     config: Config,
     state: State,
@@ -223,6 +234,7 @@ struct Taskfactory {
     search_load: Option<Task<()>>,
     /// Of the file to open on its way. Replacing it cancels the older one.
     file_load: Option<Task<()>>,
+    update: Update,
 }
 
 impl Taskfactory {
@@ -296,6 +308,7 @@ impl Taskfactory {
             setup_error: None,
             search_load: None,
             file_load: None,
+            update: Update::None,
         };
         cx.observe_window_activation(window, |this, window, cx| {
             if window.is_window_active() {
@@ -338,7 +351,77 @@ impl Taskfactory {
             }
         })
         .detach();
+        cx.spawn(async move |this, cx| {
+            loop {
+                let found = cx.background_spawn(async { update::check() }).await;
+                if this.update(cx, |this, cx| this.checked(found, cx)).is_err() {
+                    break;
+                }
+                cx.background_executor()
+                    .timer(Duration::from_secs(60 * 60))
+                    .await;
+            }
+        })
+        .detach();
         this
+    }
+
+    /// Offers the release that a check found, keeping why it failed to install.
+    fn checked(&mut self, found: std::io::Result<Option<Version>>, cx: &mut Context<Self>) {
+        match found {
+            Ok(Some(version))
+                if matches!(self.update, Update::None)
+                    || matches!(self.update, Update::Available(old, _) if old != version) =>
+            {
+                self.update = Update::Available(version, None);
+                cx.notify();
+            }
+            Ok(_) => {}
+            Err(error) => eprintln!("업데이트 확인: {error}"),
+        }
+    }
+
+    fn install_update(&mut self, version: Version, cx: &mut Context<Self>) {
+        self.update = Update::Installing;
+        cx.notify();
+        let work = cx.background_spawn(async move { update::install(version) });
+        cx.spawn(async move |this, cx| {
+            let installed = work.await;
+            // Fails only once the window is gone.
+            let _ = this.update(cx, |this, cx| {
+                this.update = match installed {
+                    Ok(path) => Update::Installed(path),
+                    Err(error) => Update::Available(version, Some(error.to_string())),
+                };
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// The toolbar button that installs a newer release, then restarts into it.
+    fn update_button(&self, cx: &Context<Self>) -> Option<Div> {
+        let button = Button::new("update").primary().small();
+        let button = match &self.update {
+            Update::None => return None,
+            &Update::Available(version, _) => button
+                .icon(IconName::Download)
+                .label("업데이트")
+                .tooltip(format!("v{version} 설치"))
+                .on_click(cx.listener(move |this, _, _, cx| this.install_update(version, cx))),
+            Update::Installing => button.label("설치 중…").loading(true).disabled(true),
+            Update::Installed(path) => {
+                let path = path.clone();
+                button
+                    .label("다시 시작")
+                    .tooltip("새 버전으로 다시 시작")
+                    .on_click(move |_, _, cx| {
+                        cx.set_restart_path(path.clone());
+                        cx.restart();
+                    })
+            }
+        };
+        Some(div().mr_2().child(button))
     }
 
     fn save_layout(&self) {
@@ -922,6 +1005,7 @@ impl Render for Taskfactory {
                     })),
             )
             .child(div().flex_1())
+            .children(self.update_button(cx))
             // Off the detail panel, which would cut the focus ring.
             .child(div().mr_2().child(if searching {
                 div()
@@ -1024,6 +1108,12 @@ impl Render for Taskfactory {
                 )
                 .children(error.clone())
                 .children(self.setup_offer(cx))
+                .children(match &self.update {
+                    Update::Available(_, Some(error)) => {
+                        Some(format!("업데이트를 설치하지 못했습니다.\n{error}"))
+                    }
+                    _ => None,
+                })
                 .children(weeks.map(|weeks| {
                     graphs::panel(
                         self.period,
