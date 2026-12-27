@@ -54,6 +54,22 @@ const SUMMARY_REPORT: [&str; 11] = [
      START     ,END       ,COUNT,TAGS,PROJECT",
 ];
 
+/// Makes a text report print every Task, whatever the Context, so that any change shows in it.
+/// `modified` alone would miss the second of two changes within a second.
+const REVISION_REPORT: [&str; 8] = [
+    "rc.verbose=nothing",
+    "rc.context=",
+    "rc.defaultwidth=0",
+    // An empty filter lists nothing.
+    "rc.report.next.filter=status.any:",
+    // The usual order, by urgency, moves with time.
+    "rc.report.next.sort=uuid+",
+    "rc.report.next.columns=uuid,modified.epoch,status,start.epoch,end.epoch,due.epoch,tags,\
+     project,priority,depends,description.count",
+    "rc.report.next.labels=1,2,3,4,5,6,7,8,9,10,11",
+    "limit:0",
+];
+
 /// What to write in the configuration file, shown when there is none to fall back on.
 const EXAMPLE: &str = r#"
 예:
@@ -322,6 +338,8 @@ pub struct State {
     pub setup: Option<Setup>,
     /// When `summaries` was read. `None` until a refresh succeeds.
     pub refreshed_at: Option<DateTime<Local>>,
+    /// The `revision` that `summaries` was read at, or an older one.
+    pub revision: u64,
     /// The names of the machines when the file could last be read.
     pub machines: Vec<String>,
 }
@@ -570,7 +588,21 @@ pub fn refresh(mut previous: State, config: &Config) -> State {
     }
 }
 
+/// Whether the Tasks have changed since `state` was read, found out with a single run of `task`.
+pub fn changed(state: &State, config: &Config) -> Result<bool, Error> {
+    Ok(revision(&Source::of(config)?)? != state.revision)
+}
+
+/// A digest of all Tasks, which differs once any of them has changed.
+fn revision(source: &Source) -> Result<u64, Error> {
+    let mut hasher = DefaultHasher::new();
+    report(source, &REVISION_REPORT)?.hash(&mut hasher);
+    Ok(hasher.finish())
+}
+
 fn read(source: &Source) -> Result<State, Error> {
+    // First, so that a change during the reads below is still found afterwards.
+    let revision = revision(source)?;
     let context = active_context(source)?;
     let filter = context
         .as_ref()
@@ -594,6 +626,7 @@ fn read(source: &Source) -> Result<State, Error> {
         error: None,
         setup: None,
         refreshed_at: Some(Local::now()),
+        revision,
         machines: Vec::new(),
     })
 }
@@ -608,13 +641,8 @@ fn summaries(
     let mut args = SUMMARY_REPORT.to_vec();
     args.extend(report_filter);
     args.extend(filter);
-    args.extend(["limit:0", "next"]);
-    let output = output(source, &args)?;
-    // A report that lists nothing exits with 1; what goes wrong in `task` exits with 2.
-    if output.status.code() == Some(1) && output.stdout.is_empty() {
-        return Ok(Vec::new());
-    }
-    String::from_utf8_lossy(&succeeded(source, output)?)
+    args.push("limit:0");
+    String::from_utf8_lossy(&report(source, &args)?)
         .lines()
         // A sort with a break, such as `project+/`, separates groups with blank lines.
         .filter(|line| !line.trim().is_empty())
@@ -622,6 +650,16 @@ fn summaries(
             summary(line).ok_or_else(|| Error::new(ErrorKind::BadOutput, &source.program(), &line))
         })
         .collect()
+}
+
+/// What the `next` report prints with `args`.
+fn report(source: &Source, args: &[&str]) -> Result<Vec<u8>, Error> {
+    let output = output(source, &[args, &["next"]].concat())?;
+    // A report that lists nothing exits with 1; what goes wrong in `task` exits with 2.
+    if output.status.code() == Some(1) && output.stdout.is_empty() {
+        return Ok(Vec::new());
+    }
+    succeeded(source, output)
 }
 
 /// One line of the report that `SUMMARY_REPORT` describes.

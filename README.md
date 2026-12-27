@@ -8,6 +8,10 @@ The app runs the `task` command. Where `task` or its `.taskrc` is missing, a but
 
 The script installs with Homebrew on a Mac, installing Homebrew first if there is none, and with `apt-get`, `dnf`, `pacman`, `zypper` or `apk` on Linux. On Windows the button is offered for SSH hosts only. It creates an empty `~/.taskrc` if there is no `.taskrc`. There is no button when the configuration file names the `task` path.
 
+## Refresh
+
+The app checks every 5 seconds whether the tasks have changed, and refreshes when they have. It also refreshes when you return to its window, and when you press the refresh button or Cmd+R (Ctrl+R on Linux and Windows). After a failed refresh it stops checking until one of these succeeds.
+
 ## SSH hosts
 
 The app shows the tasks of this computer, of the hosts in `~/.ssh/config`, and of those in `taskfactory/config.toml` under the configuration directory: `~/Library/Application Support` on macOS, `~/.config` on Linux, `%APPDATA%` on Windows. The app never asks for a password when it reads a host, so a host needs key-based access.
