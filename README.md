@@ -1,10 +1,16 @@
 # taskfactory
 
-A desktop app that shows the tasks held in [Taskwarrior](https://taskwarrior.org). It runs the `task` command, so install Taskwarrior first. On a Mac, run `brew install task`.
+A desktop app that shows the tasks held in [Taskwarrior](https://taskwarrior.org). It runs on macOS, Linux and Windows, and shows the tasks of this computer or of a host reached over SSH. On Windows it currently shows the tasks of SSH hosts only.
+
+## Taskwarrior
+
+The app runs the `task` command. Where `task` or its `.taskrc` is missing, a button under the error sets it up: **Taskwarrior 설치** or **Taskwarrior 설정**. The button opens a terminal, where you can type the passwords it asks for, and runs [`assets/install-task.sh`](assets/install-task.sh) on the machine whose tasks you are looking at. When it is done, return to the app, which refreshes by itself.
+
+The script installs with Homebrew on a Mac, installing Homebrew first if there is none, and with `apt-get`, `dnf`, `pacman`, `zypper` or `apk` on Linux. On Windows the button is offered for SSH hosts only. It creates an empty `~/.taskrc` if there is no `.taskrc`. There is no button when the configuration file names the `task` path.
 
 ## SSH hosts
 
-The app shows the tasks of this computer, of the hosts in `~/.ssh/config`, and of those in `taskfactory/config.toml` under the configuration directory: `~/Library/Application Support` on macOS, `~/.config` on Linux, `%APPDATA%` on Windows. A host needs key-based access that asks for no password.
+The app shows the tasks of this computer, of the hosts in `~/.ssh/config`, and of those in `taskfactory/config.toml` under the configuration directory: `~/Library/Application Support` on macOS, `~/.config` on Linux, `%APPDATA%` on Windows. The app never asks for a password when it reads a host, so a host needs key-based access.
 
 ```toml
 host = "my-server"       # `~/.ssh/config`의 호스트 별칭 또는 user@주소
@@ -37,6 +43,18 @@ curl -fsSL https://raw.githubusercontent.com/Jaeyong-Cho/taskfactory/release/ins
 
 macOS does not block the app when you install it with `curl`.
 
+## Install on Linux
+
+You need an x86_64 computer with glibc 2.35 or later, as on Ubuntu 22.04, a Vulkan driver and `libxkbcommon-x11`. On Ubuntu, `sudo apt install mesa-vulkan-drivers libxkbcommon-x11-0` installs both. Then run this command in a terminal:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/Jaeyong-Cho/taskfactory/release/install.sh | bash
+```
+
+[`install.sh`](install.sh) puts the latest release in `~/.local/bin/taskfactory` and adds it to the application menu. To update the app, quit it and run the command again.
+
 ## Install on Windows
 
 Download `taskfactory-windows-x64.exe` from the [latest release](https://github.com/Jaeyong-Cho/taskfactory/releases/latest) and run it.
+
+The app currently shows the tasks of SSH hosts only on Windows, not those of the Windows computer. Name a host as under [SSH hosts](#ssh-hosts).

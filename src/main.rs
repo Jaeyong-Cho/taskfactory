@@ -1075,6 +1075,8 @@ fn main() {
             cx.set_quit_mode(QuitMode::LastWindowClosed);
             let options = WindowOptions {
                 window_bounds: Some(WindowBounds::centered(None, WINDOW_SIZE, cx)),
+                // Ties the window to its desktop entry, and so its icon, on Linux.
+                app_id: Some("taskfactory".into()),
                 ..TitleBar::window_options()
             };
             gpui_kit::open_window(options, cx, |window, cx| {
