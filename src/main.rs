@@ -765,10 +765,12 @@ impl Render for Taskfactory {
             || self.search_load.is_some()
             || self.file_load.is_some();
         // Also the window's title bar. The detail panel, when shown, ends the window and holds
-        // the Windows buttons, and the side panel, when shown, holds the traffic lights.
+        // the Windows buttons, and the side panel, when shown, holds the traffic lights
+        // and the app icon.
         let toolbar = TitleBar::new()
             .window_controls(detailed.is_none())
             .when(side_shown, |bar| bar.pl_2())
+            .when(!side_shown, |bar| bar.child(theme::app_icon(cx)))
             .child(
                 Button::new("side-panel")
                     .ghost()
