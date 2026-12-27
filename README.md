@@ -67,7 +67,15 @@ curl -fsSL https://raw.githubusercontent.com/Jaeyong-Cho/taskfactory/release/ins
 
 ## Install on Windows
 
-Download `taskfactory-windows-x64.exe` from the [latest release](https://github.com/Jaeyong-Cho/taskfactory/releases/latest) and run it. To update the app, use the [button in the app](#updates).
+Run this command in PowerShell:
+
+```powershell
+curl.exe -fsSL https://raw.githubusercontent.com/Jaeyong-Cho/taskfactory/release/install.ps1 | Out-String | iex
+```
+
+[`install.ps1`](install.ps1) puts the latest release in `%LOCALAPPDATA%\Programs\taskfactory\taskfactory.exe` and adds it to the Start menu. To update the app, use the [button in the app](#updates), or run the command again. An update always installs to that directory, so an exe downloaded elsewhere stays behind and can be deleted.
+
+You can also download `taskfactory-windows-x64.exe` from the [latest release](https://github.com/Jaeyong-Cho/taskfactory/releases/latest) and run it.
 
 The app shows the tasks of this computer right away. SSH hosts are optional, see [SSH hosts](#ssh-hosts).
 
