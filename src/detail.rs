@@ -1,5 +1,6 @@
 //! The panel that shows everything about the selected Task.
 
+use crate::theme::TagBadge;
 use crate::{Back, Taskfactory, attachment, sidebar};
 use chrono::{DateTime, Local};
 use gpui_kit::assets::IconName;
@@ -116,12 +117,7 @@ fn attributes(task: &Task, now: DateTime<Local>, cx: &App) -> impl IntoElement {
         h_flex()
             .flex_wrap()
             .gap_1()
-            .children(
-                summary
-                    .tags
-                    .iter()
-                    .map(|tag| Tag::secondary().small().child(tag.clone())),
-            )
+            .children(summary.tags.iter().map(|tag| TagBadge::new(tag)))
             .into_any_element()
     });
     let uuid = h_flex()
