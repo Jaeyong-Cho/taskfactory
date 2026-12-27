@@ -47,6 +47,7 @@ pub fn dragged_width(x: Pixels) -> Pixels {
 pub fn panel(
     total: usize,
     width: Pixels,
+    loading: bool,
     this: &Taskfactory,
     cx: &Context<Taskfactory>,
 ) -> impl IntoElement {
@@ -186,7 +187,7 @@ pub fn panel(
         .child(
             TitleBar::new()
                 .window_controls(false)
-                .child(theme::app_icon(cx)),
+                .child(theme::app_icon(loading, cx)),
         )
         .child(list);
     // The handle sits outside the scrolling list, so it stays put when the list scrolls.

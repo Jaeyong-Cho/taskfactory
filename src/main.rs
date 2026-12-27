@@ -770,7 +770,7 @@ impl Render for Taskfactory {
         let toolbar = TitleBar::new()
             .window_controls(detailed.is_none())
             .when(side_shown, |bar| bar.pl_2())
-            .when(!side_shown, |bar| bar.child(theme::app_icon(cx)))
+            .when(!side_shown, |bar| bar.child(theme::app_icon(loading, cx)))
             .child(
                 Button::new("side-panel")
                     .ghost()
@@ -829,8 +829,6 @@ impl Render for Taskfactory {
                     })),
             )
             .child(div().flex_1())
-            // Not in the content, which would move down for the length of every refresh.
-            .children(loading.then(|| div().pr_2().child(theme::loading_gear(cx))))
             // Off the detail panel, which would cut the focus ring.
             .child(div().mr_2().child(if searching {
                 div()
@@ -955,7 +953,7 @@ impl Render for Taskfactory {
                 .layout
                 .side_width
                 .map_or(px(sidebar::DEFAULT_WIDTH), px);
-            sidebar::panel(summaries.len() - hidden, width, self, cx)
+            sidebar::panel(summaries.len() - hidden, width, loading, self, cx)
         });
         h_flex()
             .size_full()

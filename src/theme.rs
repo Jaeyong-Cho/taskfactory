@@ -8,6 +8,7 @@ use gpui_kit::component::{
     ActiveTheme as _, Sizable as _, Theme, ThemeConfig, ThemeMode, h_flex,
     progress::ProgressCircle, tag::Tag,
 };
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use taskfactory::refresh::Task;
 
@@ -176,35 +177,32 @@ pub fn state_circle(task: &Task) -> impl IntoElement {
         .children(progress.map(|(done, total)| format!("{done}/{total}")))
 }
 
-/// The app's icon while something loads: the gear turns around the helmet, which stays upright.
-pub fn loading_gear(cx: &App) -> impl IntoElement {
+/// The app's icon. While something loads, the gear turns around the helmet, which stays upright.
+pub fn app_icon(loading: bool, cx: &App) -> impl IntoElement {
     let turn = TimedTransformation::rotation(Duration::from_secs(3), Transformation::default());
-    icon(gear(cx).with_timed_transformation(turn), cx)
-        .id("loading")
-        .role(Role::ProgressIndicator)
-        .aria_label("불러오는 중")
-}
-
-pub fn app_icon(cx: &App) -> impl IntoElement {
-    icon(gear(cx), cx)
-}
-
-fn gear(cx: &App) -> Svg {
-    svg()
-        .data(include_bytes!("../assets/gear.svg"))
-        .size_full()
-        .text_color(cx.theme().foreground)
-}
-
-fn icon(gear: impl IntoElement, cx: &App) -> Div {
-    div().relative().flex_shrink_0().size_5().child(gear).child(
-        svg()
-            .data(include_bytes!("../assets/helmet.svg"))
-            .absolute()
-            .inset_0()
-            .size_full()
-            .text_color(cx.theme().background),
-    )
+    div()
+        .id("app-icon")
+        .when(loading, |icon| {
+            icon.role(Role::ProgressIndicator).aria_label("불러오는 중")
+        })
+        .relative()
+        .flex_shrink_0()
+        .size_5()
+        .child(
+            svg()
+                .data(include_bytes!("../assets/gear.svg"))
+                .size_full()
+                .text_color(cx.theme().foreground)
+                .when(loading, |gear| gear.with_timed_transformation(turn)),
+        )
+        .child(
+            svg()
+                .data(include_bytes!("../assets/helmet.svg"))
+                .absolute()
+                .inset_0()
+                .size_full()
+                .text_color(cx.theme().background),
+        )
 }
 
 #[cfg(test)]
