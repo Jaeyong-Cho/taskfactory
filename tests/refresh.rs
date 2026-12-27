@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 use chrono::Local;
 use serde_json::Value;
 use taskfactory::refresh::{
-    Config, ErrorKind, PAGE_SIZE, State, Summary, Task, file, find, page, refresh,
+    Config, ErrorKind, PAGE_SIZE, State, Summary, Task, changed, file, find, page, refresh,
 };
 use taskfactory::setup::Setup;
 use tempfile::TempDir;
@@ -440,6 +440,45 @@ fn a_failure_keeps_the_last_list_and_time_until_a_refresh_succeeds() {
 
     assert_eq!(recovered.error, None);
     assert!(recovered.refreshed_at > Some(read_at));
+}
+
+#[test]
+fn notices_every_change_and_nothing_else() {
+    let fixture = Fixture::new();
+    fixture.add(&["first"]);
+    fixture.add(&["second"]);
+    let first = fixture.uuid("first");
+    let second = fixture.uuid("second");
+    let mut state = fixture.refresh();
+    assert_eq!(changed(&state, &fixture.config), Ok(false));
+
+    // Most fall within the same second, in which `modified` stays the same.
+    for change in [
+        &["add", "third"][..],
+        &[&first, "annotate", "note"],
+        &[&first, "modify", "+tag"],
+        &[&first, "start"],
+        &[&second, "modify", "depends:1"],
+        &[&first, "done"],
+        &[&second, "delete"],
+    ] {
+        fixture.task(change);
+        assert_eq!(changed(&state, &fixture.config), Ok(true), "{change:?}");
+        state = fixture.refresh();
+        assert_eq!(changed(&state, &fixture.config), Ok(false), "{change:?}");
+    }
+}
+
+#[test]
+fn notices_the_first_task_of_an_ssh_host() {
+    let mut fixture = Fixture::new();
+    fixture.over_ssh("host");
+    let state = fixture.refresh();
+    assert_eq!(changed(&state, &fixture.config), Ok(false));
+
+    fixture.add(&["first"]);
+
+    assert_eq!(changed(&state, &fixture.config), Ok(true));
 }
 
 #[test]

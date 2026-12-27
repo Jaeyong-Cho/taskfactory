@@ -39,6 +39,9 @@ actions!(taskfactory, [Quit, Refresh, Back]);
 /// fit in it beside the side and detail panels.
 const WINDOW_SIZE: Size<Pixels> = size(px(1400.), px(720.));
 
+/// How long to wait between checks for changed Tasks.
+const CHECK_INTERVAL: Duration = Duration::from_secs(5);
+
 struct TableColumn {
     key: &'static str,
     name: &'static str,
@@ -339,6 +342,25 @@ impl Taskfactory {
             std::future::ready(())
         })
         .detach();
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(CHECK_INTERVAL).await;
+                let Ok(read) = this.update(cx, |this, _| this.to_check()) else {
+                    break;
+                };
+                let Some((state, config)) = read else {
+                    continue;
+                };
+                let changed = cx
+                    .background_spawn(async move { refresh::changed(&state, &config) })
+                    .await;
+                // A refresh also says why the Tasks cannot be read.
+                if changed.unwrap_or(true) && this.update(cx, Self::load).is_err() {
+                    break;
+                }
+            }
+        })
+        .detach();
         // Active Tasks' elapsed time moves on between refreshes.
         cx.spawn(async move |this, cx| {
             loop {
@@ -470,6 +492,13 @@ impl Taskfactory {
                 this.show_rows(cx);
             });
         }));
+    }
+
+    /// What to check for changes, if anything. Nothing after a failed refresh, so that a host
+    /// that refuses the login is not asked over and over.
+    fn to_check(&self) -> Option<(State, Config)> {
+        (self.refresh_load.is_none() && self.state.error.is_none())
+            .then(|| (self.state.clone(), self.config.clone()))
     }
 
     /// The name of the machine whose Tasks are shown.
