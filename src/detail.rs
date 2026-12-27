@@ -1,6 +1,6 @@
 //! The panel that shows everything about the selected Task.
 
-use crate::theme::{self, TagBadge};
+use crate::theme::{self, Badge};
 use crate::{Back, Taskfactory, attachment, sidebar};
 use chrono::{DateTime, Local};
 use gpui_kit::assets::IconName;
@@ -169,11 +169,13 @@ fn attributes(task: &Task, now: DateTime<Local>, cx: &App) -> impl IntoElement {
     let text = |value: &str| (!value.is_empty()).then(|| value.to_owned().into_any_element());
     let date = |at: Option<DateTime<Local>>| at.map(|at| date_time(at).into_any_element());
     let summary = &task.summary;
+    let project =
+        Badge::project(&summary.project).map(|badge| h_flex().child(badge).into_any_element());
     let tags = (!summary.tags.is_empty()).then(|| {
         h_flex()
             .flex_wrap()
             .gap_1()
-            .children(summary.tags.iter().map(|tag| TagBadge::new(tag)))
+            .children(summary.tags.iter().map(|tag| Badge::tag(tag)))
             .into_any_element()
     });
     let uuid = h_flex()
@@ -187,7 +189,7 @@ fn attributes(task: &Task, now: DateTime<Local>, cx: &App) -> impl IntoElement {
         .into_any_element();
     let attributes = [
         ("상태", text(task.state_label())),
-        ("프로젝트", text(&summary.project)),
+        ("프로젝트", project),
         ("태그", tags),
         ("우선순위", text(&task.priority)),
         ("Urgency", text(&format!("{:.1}", task.urgency))),

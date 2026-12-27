@@ -103,30 +103,45 @@ pub fn style_row(row: Stateful<Div>, task: &Task, cx: &App) -> Stateful<Div> {
     }
 }
 
-const TAG_COLORS: usize = 6;
+const BADGE_COLORS: usize = 6;
 
-/// Picks a tag's color by its name. The hash is our own, so the color stays the same in every build.
-fn tag_color(tag: &str) -> usize {
-    let hash = tag.bytes().fold(0u32, |hash, byte| {
+/// Picks a badge's color by a name. The hash is our own, so the color stays the same in every build.
+fn badge_color(name: &str) -> usize {
+    let hash = name.bytes().fold(0u32, |hash, byte| {
         hash.wrapping_mul(31).wrapping_add(byte.into())
     });
-    hash as usize % TAG_COLORS
+    hash as usize % BADGE_COLORS
 }
 
-/// A tag's name in its own color.
+/// The name of a tag or a project in a color of its own.
 #[derive(IntoElement)]
-pub struct TagBadge(SharedString);
+pub struct Badge {
+    name: SharedString,
+    color: usize,
+}
 
-impl TagBadge {
-    pub fn new(tag: &str) -> Self {
-        Self(tag.to_owned().into())
+impl Badge {
+    pub fn tag(tag: &str) -> Self {
+        Self {
+            name: tag.to_owned().into(),
+            color: badge_color(tag),
+        }
+    }
+
+    /// Subprojects take the color of their top-level project. A Task without a project has no badge.
+    pub fn project(project: &str) -> Option<Self> {
+        let top = project.split('.').next().filter(|top| !top.is_empty())?;
+        Some(Self {
+            name: project.to_owned().into(),
+            color: badge_color(top),
+        })
     }
 }
 
-impl RenderOnce for TagBadge {
+impl RenderOnce for Badge {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
         let theme = cx.theme();
-        let colors: [Hsla; TAG_COLORS] = [
+        let colors: [Hsla; BADGE_COLORS] = [
             theme.red,
             theme.green,
             theme.blue,
@@ -134,11 +149,12 @@ impl RenderOnce for TagBadge {
             theme.magenta,
             theme.cyan,
         ];
-        let color = colors[tag_color(&self.0)];
+        let color = colors[self.color];
         Tag::custom(color.opacity(0.12), color, color.opacity(0.3))
             .small()
+            .max_w_full()
             .flex_shrink_0()
-            .child(self.0)
+            .child(div().min_w_0().truncate().child(self.name))
     }
 }
 
@@ -213,7 +229,7 @@ mod tests {
     use taskfactory::refresh::Task;
 
     // Not `super::*`: GPUI's own `test` attribute would come with it.
-    use super::{Rule, TOKEN_LIGHT, rule, tag_color};
+    use super::{Badge, Rule, TOKEN_LIGHT, badge_color, rule};
 
     fn now() -> DateTime<Local> {
         Local.with_ymd_and_hms(2027, 1, 15, 12, 0, 0).unwrap()
@@ -286,8 +302,16 @@ mod tests {
     }
 
     #[test]
+    fn subprojects_share_the_color_of_their_top_level_project() {
+        let color = |project| Badge::project(project).map(|badge| badge.color);
+        assert_eq!(color("home.garden.shed"), color("home"));
+        assert_ne!(color("home"), color("work"));
+        assert_eq!(color(""), None);
+    }
+
+    #[test]
     fn the_common_tags_have_colors_of_their_own() {
-        let colors = ["ticket", "spec", "ready-for-agent", "ready-for-human"].map(tag_color);
+        let colors = ["ticket", "spec", "ready-for-agent", "ready-for-human"].map(badge_color);
         let distinct: std::collections::HashSet<_> = colors.iter().collect();
         assert_eq!(distinct.len(), colors.len(), "{colors:?}");
     }

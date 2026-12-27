@@ -1,8 +1,8 @@
-//! The file that keeps the panel widths from one run to the next.
+//! The file that keeps the panel widths and the window size from one run to the next.
 
 use std::fs;
 
-use taskfactory::layout::Layout;
+use taskfactory::layout::{Layout, WindowSize};
 
 #[test]
 fn saved_widths_load_again_from_a_directory_that_was_not_there() {
@@ -11,11 +11,34 @@ fn saved_widths_load_again_from_a_directory_that_was_not_there() {
     let layout = Layout {
         side_width: Some(260.),
         detail_width: Some(512.5),
+        window: WindowSize::Maximized,
     };
 
     layout.save(&file).unwrap();
 
     assert_eq!(Layout::load(&file), layout);
+}
+
+#[test]
+fn every_window_size_loads_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("layout.toml");
+    let windowed = WindowSize::Windowed {
+        width: 1200.,
+        height: 800.5,
+    };
+
+    for window in [WindowSize::Maximized, WindowSize::Fullscreen, windowed] {
+        let layout = Layout {
+            side_width: Some(260.),
+            detail_width: None,
+            window,
+        };
+
+        layout.save(&file).unwrap();
+
+        assert_eq!(Layout::load(&file), layout);
+    }
 }
 
 #[test]
@@ -29,7 +52,7 @@ fn a_missing_or_malformed_file_remembers_nothing() {
 }
 
 #[test]
-fn one_width_alone_is_kept() {
+fn one_width_alone_from_a_file_without_a_window_size_is_kept() {
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join("layout.toml");
 
@@ -38,6 +61,7 @@ fn one_width_alone_is_kept() {
     let layout = Layout {
         side_width: None,
         detail_width: Some(500.),
+        window: WindowSize::Maximized,
     };
     assert_eq!(Layout::load(&file), layout);
 }

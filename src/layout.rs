@@ -6,15 +6,30 @@ use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
-/// The widths of the panels. `None` for one the user has not set.
+/// The size the window had when the app quit. Its position is not remembered.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WindowSize {
+    #[default]
+    Maximized,
+    Fullscreen,
+    Windowed {
+        width: f32,
+        height: f32,
+    },
+}
+
+/// The widths of the panels, `None` for one the user has not set, and the size of the window.
 #[derive(Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Layout {
     pub side_width: Option<f32>,
     pub detail_width: Option<f32>,
+    #[serde(default)]
+    pub window: WindowSize,
 }
 
 impl Layout {
-    /// The default when `file` is missing, unreadable or malformed: losing a width is harmless.
+    /// The default when `file` is missing, unreadable or malformed: losing a size is harmless.
     pub fn load(file: &Path) -> Layout {
         fs::read_to_string(file)
             .ok()

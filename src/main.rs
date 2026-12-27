@@ -26,7 +26,7 @@ use gpui_kit::component::{
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use taskfactory::filter::Filter;
-use taskfactory::layout::Layout;
+use taskfactory::layout::{Layout, WindowSize};
 use taskfactory::refresh::{self, Config, ErrorKind, PAGE_SIZE, State};
 use taskfactory::setup::Setup;
 use taskfactory::stats::Period;
@@ -34,8 +34,8 @@ use taskfactory::trail::Trail;
 
 actions!(taskfactory, [Quit, Refresh, Back]);
 
-/// At first. Fits a laptop screen, and the column widths are chosen to fit in it beside the
-/// side and detail panels.
+/// On leaving maximized or fullscreen. Fits a laptop screen, and the column widths are chosen to
+/// fit in it beside the side and detail panels.
 const WINDOW_SIZE: Size<Pixels> = size(px(1400.), px(720.));
 
 struct TableColumn {
@@ -100,8 +100,13 @@ const COLUMNS: [TableColumn; 9] = [
     TableColumn {
         key: "project",
         name: "프로젝트",
-        width: 105.,
-        cell: |task, _| task.summary.project.clone().into_any_element(),
+        width: 170.,
+        cell: |task, _| {
+            h_flex()
+                .size_full()
+                .children(theme::Badge::project(&task.summary.project))
+                .into_any_element()
+        },
     },
     TableColumn {
         key: "tags",
@@ -111,12 +116,7 @@ const COLUMNS: [TableColumn; 9] = [
             h_flex()
                 .h_full()
                 .gap_1()
-                .children(
-                    task.summary
-                        .tags
-                        .iter()
-                        .map(|tag| theme::TagBadge::new(tag)),
-                )
+                .children(task.summary.tags.iter().map(|tag| theme::Badge::tag(tag)))
                 .into_any_element()
         },
     },
@@ -187,6 +187,8 @@ struct Taskfactory {
     show_stats: bool,
     /// The span the statistics are counted in.
     period: Period,
+    /// What the Task counts show per span.
+    stats_view: graphs::View,
     /// The projects and tags of the `State` to pick from, with their Task counts.
     projects: Vec<(String, usize)>,
     tags: Vec<(String, usize)>,
@@ -195,9 +197,11 @@ struct Taskfactory {
     side_open: bool,
     /// Selecting a Task opens the detail panel. It shows only while the table has that Task.
     detail: detail::View,
-    /// The widths of the panels whose edge the user has dragged, now or in an earlier run.
+    /// The widths of the panels whose edge the user has dragged, now or in an earlier run, and
+    /// the size of the window.
     layout: Layout,
-    /// Whether an edge was dragged in this run, so that `layout` is to be saved.
+    /// Whether an edge was dragged or the window resized in this run, so that `layout` is to be
+    /// saved.
     resized: bool,
     table: Entity<TableState<TaskRows>>,
     search: Entity<InputState>,
@@ -222,7 +226,7 @@ struct Taskfactory {
 }
 
 impl Taskfactory {
-    fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+    fn new(mut layout: Layout, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let rows = TaskRows {
             tasks: Vec::new(),
             widths: Vec::new(),
@@ -255,9 +259,6 @@ impl Taskfactory {
             }
         })
         .detach();
-        let mut layout = layout_file()
-            .map(|file| Layout::load(&file))
-            .unwrap_or_default();
         let within = |width: Option<f32>, clamp: fn(Pixels) -> Pixels| {
             width
                 .filter(|width| width.is_finite())
@@ -276,6 +277,7 @@ impl Taskfactory {
             trail: Trail::default(),
             show_stats: true,
             period: Period::Day,
+            stats_view: graphs::View::Total,
             projects: Vec::new(),
             tags: Vec::new(),
             unfolded: HashSet::from(["machines".to_owned()]),
@@ -302,6 +304,22 @@ impl Taskfactory {
         })
         .detach();
         this.load(cx);
+        cx.observe_window_bounds(window, |this, window, _| {
+            this.layout.window = if window.is_fullscreen() {
+                WindowSize::Fullscreen
+            } else if window.is_maximized() {
+                // Asked apart: on macOS `window_bounds` never reports `Maximized`.
+                WindowSize::Maximized
+            } else {
+                let size = window.window_bounds().get_bounds().size;
+                WindowSize::Windowed {
+                    width: size.width.into(),
+                    height: size.height.into(),
+                }
+            };
+            this.resized = true;
+        })
+        .detach();
         // Not on drop: a drag released outside the window never drops.
         cx.on_app_quit(|this, _| {
             this.save_layout();
@@ -754,14 +772,30 @@ fn config() -> Config {
     }
 }
 
-/// Where the app keeps the panel widths. Not in `config.toml`, which is the user's own.
-/// `None` when the OS has no local data directory.
+/// Where the app keeps the panel widths and the window size. Not in `config.toml`, which is the
+/// user's own. `None` when the OS has no local data directory.
 fn layout_file() -> Option<PathBuf> {
     Some(
         dirs::data_local_dir()?
             .join("taskfactory")
             .join("layout.toml"),
     )
+}
+
+/// The window opens centered, in the state the `Layout` remembers.
+fn window_bounds(saved: WindowSize, cx: &App) -> WindowBounds {
+    let restored = Bounds::centered(None, WINDOW_SIZE, cx);
+    match saved {
+        WindowSize::Fullscreen => WindowBounds::Fullscreen(restored),
+        WindowSize::Windowed { width, height }
+            if [width, height]
+                .iter()
+                .all(|side| side.is_finite() && *side > 0.) =>
+        {
+            WindowBounds::centered(None, size(px(width), px(height)), cx)
+        }
+        _ => WindowBounds::Maximized(restored),
+    }
 }
 
 impl Render for Taskfactory {
@@ -954,7 +988,7 @@ impl Render for Taskfactory {
             );
         let weeks = (self.show_stats && self.state.refreshed_at.is_some())
             .then(|| taskfactory::stats::bucketed(summaries, Local::now(), self.period));
-        let picker = h_flex().gap_1().children(Period::ALL.map(|period| {
+        let period_picker = h_flex().gap_1().children(Period::ALL.map(|period| {
             Button::new(period.name())
                 .ghost()
                 .small()
@@ -962,6 +996,17 @@ impl Render for Taskfactory {
                 .selected(self.period == period)
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.period = period;
+                    cx.notify();
+                }))
+        }));
+        let view_picker = h_flex().gap_1().children(graphs::View::ALL.map(|view| {
+            Button::new(view.name())
+                .ghost()
+                .small()
+                .label(view.name())
+                .selected(self.stats_view == view)
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.stats_view = view;
                     cx.notify();
                 }))
         }));
@@ -979,7 +1024,16 @@ impl Render for Taskfactory {
                 )
                 .children(error.clone())
                 .children(self.setup_offer(cx))
-                .children(weeks.map(|weeks| graphs::panel(self.period, &weeks, picker, cx)))
+                .children(weeks.map(|weeks| {
+                    graphs::panel(
+                        self.period,
+                        period_picker,
+                        self.stats_view,
+                        view_picker,
+                        &weeks,
+                        cx,
+                    )
+                }))
                 .children(placeholder)
                 .when(!empty, |view| {
                     view.child(
@@ -1088,14 +1142,17 @@ fn main() {
             ]);
             cx.on_action(|_: &Quit, cx| cx.quit());
             cx.set_quit_mode(QuitMode::LastWindowClosed);
+            let layout = layout_file()
+                .map(|file| Layout::load(&file))
+                .unwrap_or_default();
             let options = WindowOptions {
-                window_bounds: Some(WindowBounds::centered(None, WINDOW_SIZE, cx)),
+                window_bounds: Some(window_bounds(layout.window, cx)),
                 // Ties the window to its desktop entry, and so its icon, on Linux.
                 app_id: Some("taskfactory".into()),
                 ..TitleBar::window_options()
             };
             gpui_kit::open_window(options, cx, |window, cx| {
-                let view = cx.new(|cx| Taskfactory::new(window, cx));
+                let view = cx.new(|cx| Taskfactory::new(layout, window, cx));
                 // Global, so that the keys work wherever the focus is, or with none.
                 let target = view.clone();
                 cx.on_action(move |_: &Refresh, cx| target.update(cx, Taskfactory::load));

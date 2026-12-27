@@ -89,11 +89,50 @@ impl Period {
     }
 }
 
+/// Whole days, hours and minutes without the zero units, such as `1일 2시간 5분`.
+pub fn format_duration(span: Duration) -> String {
+    let units = [
+        (span.num_days(), "일"),
+        (span.num_hours() % 24, "시간"),
+        (span.num_minutes() % 60, "분"),
+    ];
+    let parts: Vec<String> = units
+        .iter()
+        .filter(|(n, _)| *n > 0)
+        .map(|(n, unit)| format!("{n}{unit}"))
+        .collect();
+    if parts.is_empty() {
+        "0분".into()
+    } else {
+        parts.join(" ")
+    }
+}
+
+/// The least of 1, 2, 2.5 or 5 times a power of ten that is whole and reaches `max` in `steps` steps.
+pub fn tick_step(max: usize, steps: usize) -> usize {
+    let mut unit = 1;
+    loop {
+        // At unit 1, 25 / 10 rounds down to 2, which is there already.
+        if let Some(step) = [10, 20, 25, 50]
+            .map(|tenths| tenths * unit / 10)
+            .into_iter()
+            .find(|step| step * steps >= max)
+        {
+            return step;
+        }
+        unit *= 10;
+    }
+}
+
 /// One span of a `Period`.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Bucket {
     /// When it begins, in local time.
     pub start: NaiveDateTime,
+    /// The Tasks created in the span.
+    pub created: usize,
+    /// Those completed in it.
+    pub completed: usize,
     /// Of the Tasks completed in the span, from creation to completion. `None` if there are none.
     pub average: Option<Duration>,
     /// Of the Tasks created by the end of the span, those completed by then.
@@ -135,6 +174,11 @@ pub fn bucketed(tasks: &[Summary], now: DateTime<Local>, period: Period) -> Vec<
                 .count();
             Bucket {
                 start,
+                created: tasks
+                    .iter()
+                    .filter(|t| span(t.entry) == Some(start))
+                    .count(),
+                completed: done.len(),
                 average,
                 total_completed,
                 in_progress,
