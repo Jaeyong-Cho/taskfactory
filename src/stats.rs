@@ -108,6 +108,22 @@ pub fn format_duration(span: Duration) -> String {
     }
 }
 
+/// The least of 1, 2, 2.5 or 5 times a power of ten that is whole and reaches `max` in `steps` steps.
+pub fn tick_step(max: usize, steps: usize) -> usize {
+    let mut unit = 1;
+    loop {
+        // At unit 1, 25 / 10 rounds down to 2, which is there already.
+        if let Some(step) = [10, 20, 25, 50]
+            .map(|tenths| tenths * unit / 10)
+            .into_iter()
+            .find(|step| step * steps >= max)
+        {
+            return step;
+        }
+        unit *= 10;
+    }
+}
+
 /// One span of a `Period`.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Bucket {

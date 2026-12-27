@@ -1,21 +1,36 @@
 //! The statistics view: bar charts of how the Tasks stand and the time the completed ones took.
 
-use chrono::Duration;
+use chrono::{Duration, NaiveDateTime};
 use gpui_kit::component::{
     ActiveTheme as _, StyledExt as _,
     chart::BarChart,
     h_flex,
-    plot::scale::{Scale as _, ScaleBand},
+    plot::{
+        AxisText, Grid, PlotAxis, PlotLabel,
+        label::{TEXT_GAP, TEXT_SIZE, Text},
+        scale::{Scale as _, ScaleBand},
+    },
     tooltip::Tooltip,
     v_flex,
 };
 use gpui_kit::{prelude::FluentBuilder as _, *};
-use taskfactory::stats::{Bucket, Period, format_duration};
+use taskfactory::stats::{Bucket, Period, format_duration, tick_step};
 
 use crate::theme;
 
 /// The most that fit under a chart in half the default window without overlapping.
 const MAX_LABELS: usize = 8;
+
+const CHART_HEIGHT: f32 = 200.;
+
+// Where BarChart lays out its plot, in pixels, so that both charts line up.
+const PLOT_LEFT: f32 = 32.;
+const PLOT_TOP: f32 = 10.;
+const PLOT_BOTTOM: f32 = CHART_HEIGHT - TEXT_SIZE - TEXT_GAP * 4.;
+const MAX_BAR_WIDTH: f32 = 30.;
+
+/// The steps between the ticks of a value axis.
+const TICK_STEPS: usize = 4;
 
 /// Every how many bars one is labeled, counted back from the last.
 fn label_stride(bars: usize) -> usize {
@@ -34,7 +49,7 @@ fn chart(
         .gap_1()
         .child(div().font_semibold().child(title.to_owned()))
         .child(
-            div().h(px(200.)).child(
+            div().h(px(CHART_HEIGHT)).child(
                 BarChart::new(weeks.to_vec())
                     .id(title.to_owned())
                     .band(move |w| period.label(w.start))
@@ -48,6 +63,60 @@ fn chart(
         )
 }
 
+/// The bands of `weeks` across `width`, with BarChart's default paddings.
+fn bands(weeks: &[Bucket], width: f32) -> ScaleBand<NaiveDateTime> {
+    ScaleBand::new(weeks.iter().map(|w| w.start), [0., width])
+        .padding_inner(0.4)
+        .padding_outer(0.2)
+}
+
+/// The axes and grid lines BarChart draws, for bars it cannot draw itself.
+fn axes(period: Period, weeks: &[Bucket], step: usize) -> impl IntoElement {
+    let weeks = weeks.to_vec();
+    canvas(
+        |_, _, _| (),
+        move |bounds, _, window, cx| {
+            let color = cx.theme().muted_foreground;
+            let plot = Bounds {
+                origin: bounds.origin + point(px(PLOT_LEFT), px(0.)),
+                size: size(bounds.size.width - px(PLOT_LEFT), bounds.size.height),
+            };
+            let tick = |i: usize| {
+                px(PLOT_BOTTOM - (PLOT_BOTTOM - PLOT_TOP) * i as f32 / TICK_STEPS as f32)
+            };
+            PlotAxis::new()
+                .stroke(cx.theme().border)
+                .x(px(PLOT_BOTTOM))
+                .paint(&plot, window, cx);
+            Grid::new()
+                .stroke(cx.theme().chart_grid)
+                .dash_array(&[px(4.), px(2.)])
+                .y((1..=TICK_STEPS).map(tick))
+                .paint(&plot, window);
+            PlotAxis::new()
+                .y(px(PLOT_LEFT - TEXT_GAP * 2.))
+                .y_label((0..=TICK_STEPS).map(|i| {
+                    AxisText::new((i * step).to_string(), tick(i), color).align(TextAlign::Right)
+                }))
+                .paint(&bounds, window, cx);
+            let scale = bands(&weeks, plot.size.width.as_f32()).max_band_width(MAX_BAR_WIDTH);
+            let labels = weeks
+                .iter()
+                .rev()
+                .step_by(label_stride(weeks.len()))
+                .filter_map(|w| {
+                    let center = scale.tick(&w.start)? + scale.band_width() / 2.;
+                    let at = point(px(center), px(PLOT_BOTTOM + TEXT_GAP));
+                    Some(Text::new(period.label(w.start), at, color).align(TextAlign::Center))
+                })
+                .collect();
+            PlotLabel::new(labels).paint(&plot, window, cx);
+        },
+    )
+    .absolute()
+    .size_full()
+}
+
 /// Bars of the Tasks created by the end of each span, stacked as completed, in progress and waiting
 /// in the colors of the task list's state circle.
 fn stacked(title: &str, period: Period, weeks: &[Bucket], cx: &App) -> impl IntoElement {
@@ -55,8 +124,9 @@ fn stacked(title: &str, period: Period, weeks: &[Bucket], cx: &App) -> impl Into
         .iter()
         .map(|w| w.total_completed + w.in_progress + w.waiting)
         .max()
-        .unwrap_or(0)
-        .max(1) as f32;
+        .unwrap_or(0);
+    let step = tick_step(max, TICK_STEPS);
+    let top = (step * TICK_STEPS) as f32;
     let layers = [
         (
             "완료",
@@ -76,14 +146,12 @@ fn stacked(title: &str, period: Period, weeks: &[Bucket], cx: &App) -> impl Into
                 .child(div().size_3().bg(rgb(*color)))
                 .child(*name)
         }));
-    // BarChart's defaults, as shares of the width.
-    let scale = ScaleBand::new(weeks.iter().map(|w| w.start), [0., 1.])
-        .padding_inner(0.4)
-        .padding_outer(0.2);
+    // As shares of the width.
+    let scale = bands(weeks, 1.);
     let band = cx.theme().foreground.opacity(0.08);
     let columns = weeks.iter().enumerate().map(|(i, w)| {
         let total = (w.total_completed + w.in_progress + w.waiting) as f32;
-        let bar = v_flex().w_full().h(relative(total / max)).children(
+        let bar = v_flex().w_full().h(relative(total / top)).children(
             // The first layer sits at the base.
             layers.iter().rev().filter_map(|(_, color, count)| {
                 let count = count(w) as f32;
@@ -136,32 +204,10 @@ fn stacked(title: &str, period: Period, weeks: &[Bucket], cx: &App) -> impl Into
             .absolute()
             .left(relative(scale.tick(&w.start).unwrap_or(0.)))
             .w(relative(scale.band_width()))
-            .max_w(px(30.))
+            .max_w(px(MAX_BAR_WIDTH))
             .h_full()
-            .items_center()
-            .child(
-                div()
-                    .flex_1()
-                    .w_full()
-                    .flex()
-                    .flex_col()
-                    .justify_end()
-                    .child(bar),
-            )
-            .child(
-                div()
-                    .text_xs()
-                    .whitespace_nowrap()
-                    .text_color(cx.theme().muted_foreground)
-                    .child(
-                        if (weeks.len() - 1 - i).is_multiple_of(label_stride(weeks.len())) {
-                            period.label(w.start)
-                        } else {
-                            // Keeps the line's height, so that the bars share a base.
-                            " ".into()
-                        },
-                    ),
-            )
+            .justify_end()
+            .child(bar)
     });
     v_flex()
         .flex_1()
@@ -173,7 +219,21 @@ fn stacked(title: &str, period: Period, weeks: &[Bucket], cx: &App) -> impl Into
                 .child(div().font_semibold().child(title.to_owned()))
                 .child(legend),
         )
-        .child(div().relative().h(px(200.)).children(columns))
+        .child(
+            div()
+                .relative()
+                .h(px(CHART_HEIGHT))
+                .child(axes(period, weeks, step))
+                .child(
+                    div()
+                        .absolute()
+                        .left(px(PLOT_LEFT))
+                        .right_0()
+                        .top(px(PLOT_TOP))
+                        .h(px(PLOT_BOTTOM - PLOT_TOP))
+                        .children(columns),
+                ),
+        )
 }
 
 fn hours(duration: Option<Duration>) -> f64 {
