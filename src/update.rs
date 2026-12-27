@@ -3,11 +3,11 @@
 use std::fmt;
 use std::fs;
 use std::io;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::process::Command;
 use std::str::FromStr;
 
-use crate::setup::Platform;
+use crate::setup::{Platform, powershell};
 
 const REPOSITORY: &str = "https://github.com/Jaeyong-Cho/taskfactory";
 
@@ -67,44 +67,35 @@ pub fn check() -> io::Result<Option<Version>> {
 
 /// Installs the release and returns the path to restart the app from.
 pub fn install(version: Version) -> io::Result<PathBuf> {
-    let platform = Platform::current();
-    if platform == Platform::Windows {
-        let exe = std::env::current_exe()?;
-        let new = exe.with_extension("new");
-        run(Command::new("curl")
-            .args(["-fsSL", "--speed-limit", "1", "--speed-time", "60", "-o"])
-            .arg(&new)
-            .arg(format!(
-                "{REPOSITORY}/releases/download/v{version}/taskfactory-windows-x64.exe"
-            )))?;
-        replace(&exe, &new)?;
-        return Ok(exe);
-    }
-    let path = if platform == Platform::MacOs {
-        "/Applications/taskfactory.app".into()
-    } else {
-        dirs::home_dir()
-            .ok_or_else(|| io::Error::other("홈 디렉터리를 찾을 수 없습니다."))?
-            .join(".local/bin/taskfactory")
+    let scripts =
+        format!("https://raw.githubusercontent.com/Jaeyong-Cho/taskfactory/v{version}/install");
+    let bash = || {
+        let mut command = Command::new("bash");
+        command
+            .args(["-c", r#"set -o pipefail; curl -fsSL "$0" | bash"#])
+            .arg(format!("{scripts}.sh"));
+        command
     };
-    let script =
-        format!("https://raw.githubusercontent.com/Jaeyong-Cho/taskfactory/v{version}/install.sh");
-    run(Command::new("bash")
-        .args(["-c", r#"set -o pipefail; curl -fsSL "$0" | bash"#])
-        .arg(script))?;
+    let (path, mut command) = match Platform::current() {
+        Platform::MacOs => ("/Applications/taskfactory.app".into(), bash()),
+        Platform::Linux => {
+            let home = dirs::home_dir()
+                .ok_or_else(|| io::Error::other("홈 디렉터리를 찾을 수 없습니다."))?;
+            (home.join(".local/bin/taskfactory"), bash())
+        }
+        Platform::Windows => {
+            let data = dirs::data_local_dir().ok_or_else(|| {
+                io::Error::other("로컬 애플리케이션 데이터 디렉터리를 찾을 수 없습니다.")
+            })?;
+            let script = format!("Invoke-RestMethod '{scripts}.ps1' | Invoke-Expression");
+            (
+                data.join(r"Programs\taskfactory\taskfactory.exe"),
+                powershell(&script),
+            )
+        }
+    };
+    run(&mut command)?;
     Ok(path)
-}
-
-/// Puts `new` in the place of `exe`, which is kept with the extension `old`. Windows lets a
-/// running exe be renamed, not overwritten.
-pub fn replace(exe: &Path, new: &Path) -> io::Result<()> {
-    let old = exe.with_extension("old");
-    fs::rename(exe, &old)?;
-    if let Err(error) = fs::rename(new, exe) {
-        fs::rename(&old, exe)?;
-        return Err(error);
-    }
-    Ok(())
 }
 
 /// What the command printed, or the last thing it said when it failed.

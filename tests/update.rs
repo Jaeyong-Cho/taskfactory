@@ -1,6 +1,4 @@
-use std::fs;
-
-use taskfactory::update::{Version, newer, replace};
+use taskfactory::update::{Version, newer};
 
 fn version(text: &str) -> Version {
     text.parse().unwrap()
@@ -39,30 +37,4 @@ fn an_unreadable_address_is_no_update() {
     ] {
         assert_eq!(newer(version("0.3.0"), url), None, "{url}");
     }
-}
-
-#[test]
-fn replace_puts_the_new_file_in_place_and_keeps_the_old_one() {
-    let directory = tempfile::tempdir().unwrap();
-    let exe = directory.path().join("app.exe");
-    let new = directory.path().join("app.new");
-    fs::write(&exe, "old").unwrap();
-    fs::write(&new, "new").unwrap();
-
-    replace(&exe, &new).unwrap();
-
-    assert_eq!(fs::read_to_string(&exe).unwrap(), "new");
-    let kept = fs::read_to_string(exe.with_extension("old")).unwrap();
-    assert_eq!(kept, "old");
-}
-
-#[test]
-fn a_failed_replace_leaves_the_file_as_it_was() {
-    let directory = tempfile::tempdir().unwrap();
-    let exe = directory.path().join("app.exe");
-    fs::write(&exe, "old").unwrap();
-
-    assert!(replace(&exe, &directory.path().join("app.new")).is_err());
-
-    assert_eq!(fs::read_to_string(&exe).unwrap(), "old");
 }

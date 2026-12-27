@@ -185,11 +185,25 @@ pub fn install_on_path() -> io::Result<()> {
     Ok(())
 }
 
-/// Runs `script` in the PowerShell that every Windows has.
+/// Runs `script` in the PowerShell that every Windows has. A failure says why on one line.
 pub fn powershell(script: &str) -> Command {
+    // With the TLS 1.2 that GitHub asks for, which an old PowerShell leaves off.
+    let script = format!(
+        r#"$ErrorActionPreference = 'Stop'
+[Console]::OutputEncoding = [Text.Encoding]::UTF8
+try {{
+    [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+{script}
+}}
+catch {{
+    # On one line, since the app shows the last one.
+    [Console]::Error.WriteLine(($_.Exception.Message -replace '\s+', ' '))
+    exit 1
+}}"#
+    );
     let mut command = Command::new("powershell.exe");
     command
-        .args(["-NoProfile", "-NonInteractive", "-Command", script])
+        .args(["-NoProfile", "-NonInteractive", "-Command", &script])
         // That of a PowerShell 7 which started the app would hide the modules of this one.
         .env_remove("PSModulePath");
     command
