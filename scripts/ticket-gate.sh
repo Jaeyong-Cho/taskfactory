@@ -99,8 +99,13 @@ edit) # PreToolUse hook: exit 2 refuses the edit
   fi
   ;;
 
-bash) # PreToolUse hook: exit 2 refuses `task ... done` on a ticket of this repo
+bash) # PreToolUse hook: exit 2 refuses another checkout's target, and `task ... done` on a ticket of this repo
   command=$(jq -r .tool_input.command)
+  main=$(dirname "$(git rev-parse --path-format=absolute --git-common-dir)")
+  if jq -en --arg c "${command//\~\//$HOME/}" --arg main "$main" '$c | test("(CARGO_TARGET_DIR=|--target-dir[ =])[\"\u0027]?(\\Q\($main)\\E|\\.\\./\\.\\./\\.\\.)(/\\.claude/worktrees/[^/\\s]+)?/target([\\s;&|\"\u0027)]|$)")' >/dev/null; then
+    printf 'Leave out the target directory. Checkouts that share one get the binary of each other without a warning.\nA new worktree already has the compiled dependencies (.githooks/post-checkout).\n' >&2
+    exit 2
+  fi
   jq -en --arg c "$command" '$c | test("(^|[\n;&|(]|\\b(do|then|else)\\b)[ \t]*(\\w+=\\S*[ \t]+)*task([ \t]+(?!(--|annotate|add|log)[ \t])[^\\s;&|]+)+[ \t]+done($|[\\s;&|)])")' >/dev/null || exit 0
   # Only uuids of other projects: not this repo's concern. A numeric id or a variable may be.
   ids=$(grep -oE '\b[0-9a-f]{8}\b' <<<"$command" || true)
