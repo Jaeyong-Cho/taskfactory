@@ -24,6 +24,10 @@ task = "~/bin/task"      # 생략하면 `task`
 
 With `host`, that machine is shown first instead of this computer.
 
+## Updates
+
+When there is a new release, a button **업데이트** appears at the top right of the app. It installs the release, and **다시 시작** then opens the new version.
+
 ## Install on macOS
 
 You need a Mac with Apple silicon. Run this command in a terminal:
@@ -32,7 +36,7 @@ You need a Mac with Apple silicon. Run this command in a terminal:
 curl -fsSL https://raw.githubusercontent.com/Jaeyong-Cho/taskfactory/release/install.sh | bash
 ```
 
-[`install.sh`](install.sh) copies the latest release to `/Applications/taskfactory.app`. To update the app, quit it and run the command again.
+[`install.sh`](install.sh) copies the latest release to `/Applications/taskfactory.app`. To update the app, use the [button in the app](#updates), or quit it and run the command again.
 
 ### Install from the dmg
 
@@ -51,10 +55,10 @@ You need an x86_64 computer with glibc 2.35 or later, as on Ubuntu 22.04, a Vulk
 curl -fsSL https://raw.githubusercontent.com/Jaeyong-Cho/taskfactory/release/install.sh | bash
 ```
 
-[`install.sh`](install.sh) puts the latest release in `~/.local/bin/taskfactory` and adds it to the application menu. To update the app, quit it and run the command again.
+[`install.sh`](install.sh) puts the latest release in `~/.local/bin/taskfactory` and adds it to the application menu. To update the app, use the [button in the app](#updates), or quit it and run the command again.
 
 ## Install on Windows
 
-Download `taskfactory-windows-x64.exe` from the [latest release](https://github.com/Jaeyong-Cho/taskfactory/releases/latest) and run it.
+Download `taskfactory-windows-x64.exe` from the [latest release](https://github.com/Jaeyong-Cho/taskfactory/releases/latest) and run it. To update the app, use the [button in the app](#updates).
 
 The app currently shows the tasks of SSH hosts only on Windows, not those of the Windows computer. Name a host as under [SSH hosts](#ssh-hosts).

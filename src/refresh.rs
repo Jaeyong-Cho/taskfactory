@@ -31,7 +31,7 @@ const OVERRIDE_REPORTS: [&str; 3] = [
 ];
 
 #[cfg(windows)]
-const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+pub(crate) const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 /// The Tasks the table shows at a time.
 pub const PAGE_SIZE: usize = 50;
