@@ -1,7 +1,7 @@
 use chrono::{Duration, Local, NaiveDate, NaiveDateTime, TimeZone as _, Utc};
 use serde_json::json;
 use taskfactory::refresh::Summary;
-use taskfactory::stats::{Bucket, Period, bucketed, format_duration};
+use taskfactory::stats::{Bucket, Period, bucketed, format_duration, tick_step};
 
 /// Times are UTC strings as Taskwarrior exports them; the test zone makes no difference at noon.
 fn task(status: &str, entry: &str, end: Option<&str>) -> Summary {
@@ -160,4 +160,29 @@ fn formats_a_duration_as_whole_days_hours_and_minutes() {
     assert_eq!(formatted(3 * 24 * 60), "3일");
     assert_eq!(formatted(24 * 60 + 5), "1일 5분");
     assert_eq!(formatted(0), "0분");
+}
+
+#[test]
+fn value_axis_ticks_are_round_whole_numbers_that_reach_the_maximum() {
+    let steps = [0, 3, 4, 5, 9, 20, 21, 95, 1000].map(|max| tick_step(max, 4));
+    assert_eq!(steps, [1, 1, 1, 2, 5, 5, 10, 25, 250]);
+}
+
+#[test]
+fn counts_the_tasks_created_and_completed_in_each_span() {
+    let now = Local.with_ymd_and_hms(2026, 12, 23, 12, 0, 0).unwrap();
+    let tasks = [
+        task("completed", "20261221T120000Z", Some("20261223T120000Z")),
+        // Created the week before, so only its completion counts in this one.
+        task("completed", "20261219T120000Z", Some("20261223T120000Z")),
+        task("pending", "20261222T120000Z", None),
+        // Older than the chart reaches back.
+        task("pending", "20250101T120000Z", None),
+    ];
+    let weeks = bucketed(&tasks, now, Period::Week);
+    let counts: Vec<_> = weeks[9..]
+        .iter()
+        .map(|w| (w.created, w.completed))
+        .collect();
+    assert_eq!(counts, [(0, 0), (1, 0), (2, 2)]);
 }

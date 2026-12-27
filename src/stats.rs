@@ -108,11 +108,31 @@ pub fn format_duration(span: Duration) -> String {
     }
 }
 
+/// The least of 1, 2, 2.5 or 5 times a power of ten that is whole and reaches `max` in `steps` steps.
+pub fn tick_step(max: usize, steps: usize) -> usize {
+    let mut unit = 1;
+    loop {
+        // At unit 1, 25 / 10 rounds down to 2, which is there already.
+        if let Some(step) = [10, 20, 25, 50]
+            .map(|tenths| tenths * unit / 10)
+            .into_iter()
+            .find(|step| step * steps >= max)
+        {
+            return step;
+        }
+        unit *= 10;
+    }
+}
+
 /// One span of a `Period`.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Bucket {
     /// When it begins, in local time.
     pub start: NaiveDateTime,
+    /// The Tasks created in the span.
+    pub created: usize,
+    /// Those completed in it.
+    pub completed: usize,
     /// Of the Tasks completed in the span, from creation to completion. `None` if there are none.
     pub average: Option<Duration>,
     /// Of the Tasks created by the end of the span, those completed by then.
@@ -154,6 +174,11 @@ pub fn bucketed(tasks: &[Summary], now: DateTime<Local>, period: Period) -> Vec<
                 .count();
             Bucket {
                 start,
+                created: tasks
+                    .iter()
+                    .filter(|t| span(t.entry) == Some(start))
+                    .count(),
+                completed: done.len(),
                 average,
                 total_completed,
                 in_progress,
