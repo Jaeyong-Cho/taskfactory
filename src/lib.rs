@@ -5,5 +5,7 @@ pub mod refresh;
 pub mod setup;
 mod ssh_config;
 pub mod stats;
+#[cfg(windows)]
+mod task_exe;
 pub mod trail;
 pub mod update;

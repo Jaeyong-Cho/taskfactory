@@ -1,12 +1,14 @@
 # taskfactory
 
-A desktop app that shows the tasks held in [Taskwarrior](https://taskwarrior.org). It runs on macOS, Linux and Windows, and shows the tasks of this computer or of a host reached over SSH. On Windows it currently shows the tasks of SSH hosts only.
+A desktop app that shows the tasks held in [Taskwarrior](https://taskwarrior.org). It runs on macOS, Linux and Windows, and shows the tasks of this computer or of a host reached over SSH. On Windows nothing else needs installing.
 
 ## Taskwarrior
 
-The app runs the `task` command. Where `task` or its `.taskrc` is missing, a button under the error sets it up: **Taskwarrior 설치** or **Taskwarrior 설정**. The button opens a terminal, where you can type the passwords it asks for, and runs [`assets/install-task.sh`](assets/install-task.sh) on the machine whose tasks you are looking at. When it is done, return to the app, which refreshes by itself.
+The app runs the `task` command. On Windows it carries [`task.exe`](https://github.com/Jaeyong-Cho/taskwarrior-powershell), puts it in `%LOCALAPPDATA%\taskfactory`, and reads the database that Taskwarrior and that `task.exe` use, `%USERPROFILE%\.task` by default. It holds software of others, listed in [THIRD-PARTY-NOTICES.txt](https://github.com/Jaeyong-Cho/taskwarrior-powershell/releases/latest/download/THIRD-PARTY-NOTICES.txt).
 
-The script installs with Homebrew on a Mac, installing Homebrew first if there is none, and with `apt-get`, `dnf`, `pacman`, `zypper` or `apk` on Linux. On Windows the button is offered for SSH hosts only. It creates an empty `~/.taskrc` if there is no `.taskrc`. There is no button when the configuration file names the `task` path.
+Elsewhere, where `task` or its `.taskrc` is missing, a button under the error sets it up: **Taskwarrior 설치** or **Taskwarrior 설정**. The button opens a terminal, where you can type the passwords it asks for, and runs [`assets/install-task.sh`](assets/install-task.sh) on the machine whose tasks you are looking at. When it is done, return to the app, which refreshes by itself.
+
+The script installs with Homebrew on a Mac, installing Homebrew first if there is none, and with `apt-get`, `dnf`, `pacman`, `zypper` or `apk` on Linux. On Windows the button is offered for SSH hosts only, since the app carries its own `task`. It creates an empty `~/.taskrc` if there is no `.taskrc`. There is no button when the configuration file names the `task` path.
 
 ## Refresh
 
@@ -65,4 +67,6 @@ curl -fsSL https://raw.githubusercontent.com/Jaeyong-Cho/taskfactory/release/ins
 
 Download `taskfactory-windows-x64.exe` from the [latest release](https://github.com/Jaeyong-Cho/taskfactory/releases/latest) and run it. To update the app, use the [button in the app](#updates).
 
-The app currently shows the tasks of SSH hosts only on Windows, not those of the Windows computer. Name a host as under [SSH hosts](#ssh-hosts).
+The app shows the tasks of this computer right away. SSH hosts are optional, see [SSH hosts](#ssh-hosts).
+
+To build the app on Windows, set `TASK_EXE` to the absolute path of a `task.exe` from the [releases of taskwarrior-powershell](https://github.com/Jaeyong-Cho/taskwarrior-powershell/releases).

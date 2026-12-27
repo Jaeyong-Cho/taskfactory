@@ -43,7 +43,7 @@ impl Fixture {
         let config = Config {
             file: root.join("config.toml"),
             machine: None,
-            local_task: Some(script.clone()),
+            local_task: script.clone(),
             home: None,
             ssh: "ssh".into(),
             copies: root.join("copies"),
@@ -484,7 +484,7 @@ fn notices_the_first_task_of_an_ssh_host() {
 #[test]
 fn says_that_task_was_not_found() {
     let mut fixture = Fixture::new();
-    fixture.config.local_task = Some(fixture.dir.path().join("missing"));
+    fixture.config.local_task = fixture.dir.path().join("missing");
 
     let error = fixture.refresh().error.expect("an error");
 
@@ -674,7 +674,7 @@ fn lists_the_tasks_of_an_ssh_host_without_waiting_for_input() {
     fixture.add(&["remote"]);
     fixture.over_ssh("my-alias");
     // Only the configuration file leads to the database.
-    fixture.config.local_task = None;
+    fixture.config.local_task = "no-task".into();
 
     let state = fixture.refresh();
 
@@ -821,7 +821,7 @@ fn offers_to_make_a_missing_taskrc() {
         &script,
         "echo 'Cannot proceed without rc file.' >&2; exit 2",
     );
-    fixture.config.local_task = Some(script);
+    fixture.config.local_task = script;
 
     let state = fixture.refresh();
 
@@ -886,7 +886,7 @@ fn a_task_path_under_the_home_directory_is_found_on_this_computer() {
     fixture.config.home = Some(fixture.dir.path().to_path_buf());
     fs::write(&fixture.config.file, "task = '~/task'\n").unwrap();
     // Only the configuration file leads to the database.
-    fixture.config.local_task = Some("no-task".into());
+    fixture.config.local_task = "no-task".into();
 
     let state = fixture.refresh();
 
@@ -1008,7 +1008,7 @@ fn a_page_holds_only_the_requested_tasks_in_the_requested_order() {
 #[test]
 fn a_page_of_nothing_runs_nothing() {
     let mut fixture = Fixture::new();
-    fixture.config.local_task = Some(fixture.dir.path().join("missing"));
+    fixture.config.local_task = fixture.dir.path().join("missing");
 
     let tasks = page(&fixture.config, &[], &HashSet::new()).unwrap();
 
@@ -1084,7 +1084,7 @@ fn no_run_exports_without_naming_tasks() {
             fixture.program.display()
         ),
     );
-    fixture.config.local_task = Some(recorder);
+    fixture.config.local_task = recorder;
     let second = fixture.uuid("second");
 
     let state = fixture.refresh();

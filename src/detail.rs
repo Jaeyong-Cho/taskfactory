@@ -41,7 +41,7 @@ pub enum Frame {
     Full {
         /// `None` while the side panel shows it.
         loading: Option<bool>,
-        error: Option<String>,
+        notice: Option<AnyElement>,
     },
 }
 
@@ -91,11 +91,11 @@ pub fn panel(
                     .map(|(index, item)| annotation(uuid, index, item, config, cx)),
             )
         }));
-    let (width, icon, error) = match frame {
+    let (width, icon, notice) = match frame {
         Frame::Beside(width) => (Some(width), None, None),
-        Frame::Full { loading, error } => {
+        Frame::Full { loading, notice } => {
             let icon = loading.map(|loading| theme::app_icon(loading, cx));
-            (None, icon, error)
+            (None, icon, notice)
         }
     };
     let full = width.is_none();
@@ -138,7 +138,7 @@ pub fn panel(
             None => panel.flex_1().min_w_0(),
         })
         .child(title_bar)
-        .children(error.map(|error| div().px_3().pt_2().text_sm().child(error)))
+        .children(notice.map(|notice| div().px_3().pt_2().child(notice)))
         .child(
             div()
                 .flex_1()
