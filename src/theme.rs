@@ -1,6 +1,7 @@
 //! The Token Light colors, and which of them a Task's row is drawn in.
 
 use std::rc::Rc;
+use std::time::Duration;
 
 use chrono::{DateTime, Local, TimeDelta};
 use gpui_kit::component::{
@@ -132,6 +133,32 @@ pub fn state_circle(task: &Task) -> impl IntoElement {
             .size_4(),
         )
         .children(progress.map(|(done, total)| format!("{done}/{total}")))
+}
+
+/// The app's icon while something loads: the gear turns around the helmet, which stays upright.
+pub fn loading_gear(cx: &App) -> impl IntoElement {
+    let turn = TimedTransformation::rotation(Duration::from_secs(3), Transformation::default());
+    div()
+        .id("loading")
+        .role(Role::ProgressIndicator)
+        .aria_label("불러오는 중")
+        .relative()
+        .size_5()
+        .child(
+            svg()
+                .data(include_bytes!("../assets/gear.svg"))
+                .size_full()
+                .text_color(cx.theme().foreground)
+                .with_timed_transformation(turn),
+        )
+        .child(
+            svg()
+                .data(include_bytes!("../assets/helmet.svg"))
+                .absolute()
+                .inset_0()
+                .size_full()
+                .text_color(cx.theme().background),
+        )
 }
 
 #[cfg(test)]
