@@ -23,6 +23,8 @@ use taskfactory::refresh::{Annotation, Config, Dependency, Summary, Task};
 
 const MIN_WIDTH: f32 = 280.;
 const MAX_WIDTH: f32 = 800.;
+/// What a panel wider than `MAX_WIDTH` leaves of the window for the side panel and the table.
+const REST_WIDTH: f32 = 640.;
 pub const DEFAULT_WIDTH: f32 = 480.;
 
 /// Whether the panel shows, and how much of the window it takes.
@@ -48,12 +50,12 @@ pub enum Frame {
 
 /// The panel's width with its edge dragged to `x`, the panel ending at `window` width.
 pub fn dragged_width(x: Pixels, window: Pixels) -> Pixels {
-    clamped_width(window - x)
+    clamped_width(window - x, window)
 }
 
-/// `width` brought within what the panel can be.
-pub fn clamped_width(width: Pixels) -> Pixels {
-    width.clamp(px(MIN_WIDTH), px(MAX_WIDTH))
+/// `width` brought within what the panel can be in a window `window` wide.
+pub fn clamped_width(width: Pixels, window: Pixels) -> Pixels {
+    width.clamp(px(MIN_WIDTH), px(MAX_WIDTH).max(window - px(REST_WIDTH)))
 }
 
 pub fn panel(

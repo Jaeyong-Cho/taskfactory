@@ -283,13 +283,12 @@ impl Taskfactory {
             }
         })
         .detach();
-        let within = |width: Option<f32>, clamp: fn(Pixels) -> Pixels| {
-            width
-                .filter(|width| width.is_finite())
-                .map(|width| f32::from(clamp(px(width))))
-        };
-        layout.side_width = within(layout.side_width, sidebar::dragged_width);
-        layout.detail_width = within(layout.detail_width, detail::clamped_width);
+        layout.side_width = layout
+            .side_width
+            .filter(|width| width.is_finite())
+            .map(|width| f32::from(sidebar::dragged_width(px(width))));
+        // Brought within its limits when drawn, as they follow the window's width.
+        layout.detail_width = layout.detail_width.filter(|width| width.is_finite());
         let mut this = Self {
             config: config(),
             state: State::default(),
@@ -1188,8 +1187,9 @@ impl Render for Taskfactory {
                     update: self.update_button(cx),
                 }
             } else {
-                let width = self.layout.detail_width;
-                detail::Frame::Beside(width.map_or(px(detail::DEFAULT_WIDTH), px))
+                let width = self.layout.detail_width.unwrap_or(detail::DEFAULT_WIDTH);
+                let window = window.viewport_size().width;
+                detail::Frame::Beside(detail::clamped_width(px(width), window))
             };
             detail::panel(task, summaries, self.previous(cx), frame, &self.config, cx)
         });
