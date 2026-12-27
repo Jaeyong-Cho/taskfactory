@@ -164,6 +164,9 @@ pub const COMPLETED: u32 = 0x40678a;
 pub const ACTIVE: u32 = 0x23831e;
 pub const IDLE: u32 = 0xa5a29b;
 
+/// The created Tasks in the statistics, in Token's `red`.
+pub const CREATED: u32 = 0xad5253;
+
 /// Whether the Task is completed, active, blocked, both of these or none, as a colored circle.
 /// The ring shows how many dependencies are finished, full without any. An active Task has a rotating arc of the same size instead.
 /// Beside it stand the finished and all dependencies in numbers, if there are any.
