@@ -13,6 +13,7 @@ use serde_json::Value;
 use taskfactory::refresh::{
     Config, ErrorKind, PAGE_SIZE, State, Summary, Task, file, find, page, refresh,
 };
+use taskfactory::setup::Setup;
 use tempfile::TempDir;
 
 /// A Source backed by a temporary database. Its `task` is a script that pins `TASKRC` and
@@ -705,6 +706,79 @@ fn says_that_the_host_has_no_task() {
     assert_eq!(error.kind, ErrorKind::RemoteTaskNotFound);
     let message = error.to_string();
     assert!(message.contains("missing"), "{message}");
+}
+
+/// Attaches to a host whose `task` the configuration does not name. Its shell has nothing on
+/// the `PATH` but `env`, and a directory of the fixture stands in for Homebrew's, which this
+/// computer may really have.
+fn over_ssh_without_a_path(fixture: &mut Fixture) -> PathBuf {
+    let root = fixture.dir.path().to_owned();
+    let (bin, brew) = (root.join("bin"), root.join("brew"));
+    fs::create_dir(&bin).unwrap();
+    fs::create_dir(&brew).unwrap();
+    std::os::unix::fs::symlink("/usr/bin/env", bin.join("env")).unwrap();
+    fs::write(&fixture.config.file, "host = 'my-alias'\n").unwrap();
+    fixture.stand_in_for_ssh(&format!(
+        "while [ \"$1\" != -- ]; do shift; done\nshift 2\n\
+         line=$(printf '%s' \"$*\" | sed 's|/opt/homebrew/bin:/usr/local/bin|{}|')\n\
+         PATH='{}' exec /bin/sh -c \"$line\"",
+        brew.display(),
+        bin.display()
+    ));
+    brew
+}
+
+#[test]
+fn finds_a_homebrew_task_on_a_host_whose_path_lacks_it() {
+    let mut fixture = Fixture::new();
+    fixture.add(&["remote"]);
+    let brew = over_ssh_without_a_path(&mut fixture);
+    write_script(
+        &brew.join("task"),
+        &format!(
+            "PATH='{}' exec '{}' \"$@\"",
+            std::env::var("PATH").unwrap(),
+            fixture.program.display()
+        ),
+    );
+
+    let state = fixture.refresh();
+
+    assert_eq!(state.error, None);
+    assert_eq!(uuids(&state), fixture.next());
+    assert_eq!(state.setup, None);
+}
+
+#[test]
+fn offers_to_install_on_a_host_without_task_until_a_refresh_succeeds() {
+    let mut fixture = Fixture::new();
+    let brew = over_ssh_without_a_path(&mut fixture);
+
+    let state = fixture.refresh();
+
+    assert_eq!(
+        state.error.as_ref().unwrap().kind,
+        ErrorKind::RemoteTaskNotFound
+    );
+    assert_eq!(state.setup, Some(Setup::new(Some("my-alias".into()), true)));
+    write_script(&brew.join("task"), "exit 0");
+    assert_eq!(refresh(state, &fixture.config).setup, None);
+}
+
+#[test]
+fn offers_to_make_a_missing_taskrc() {
+    let mut fixture = Fixture::new();
+    let script = fixture.dir.path().join("no-rc");
+    write_script(
+        &script,
+        "echo 'Cannot proceed without rc file.' >&2; exit 2",
+    );
+    fixture.config.local_task = Some(script);
+
+    let state = fixture.refresh();
+
+    assert_eq!(state.error.unwrap().kind, ErrorKind::NoTaskrc);
+    assert_eq!(state.setup, Some(Setup::new(None, false)));
 }
 
 #[test]

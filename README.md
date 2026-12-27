@@ -2,6 +2,22 @@
 
 A desktop app that shows the tasks held in [Taskwarrior](https://taskwarrior.org). It runs the `task` command, so install Taskwarrior first. On a Mac, run `brew install task`.
 
+## SSH hosts
+
+The app shows the tasks of this computer, of the hosts in `~/.ssh/config`, and of those in `taskfactory/config.toml` under the configuration directory: `~/Library/Application Support` on macOS, `~/.config` on Linux, `%APPDATA%` on Windows. A host needs key-based access that asks for no password.
+
+```toml
+host = "my-server"       # `~/.ssh/config`의 호스트 별칭 또는 user@주소
+task = "/usr/bin/task"   # 원격의 `task` 경로. 생략하면 `task`
+
+[[machine]]              # 머신을 더 두려면 하나씩 추가
+name = "빌드 서버"       # 생략하면 host
+host = "user@build"
+task = "~/bin/task"      # 생략하면 `task`
+```
+
+With `host`, that machine is shown first instead of this computer.
+
 ## Install on macOS
 
 You need a Mac with Apple silicon. Run this command in a terminal:

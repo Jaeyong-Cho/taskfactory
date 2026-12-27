@@ -1,0 +1,167 @@
+//! Opens a terminal that installs Taskwarrior where it is missing. Independent of GPUI.
+
+use std::fs;
+use std::io;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::thread;
+
+use crate::refresh::quote;
+
+/// Sent whole over SSH, so that the host needs nothing of the app.
+const SCRIPT: &str = include_str!("../assets/install-task.sh");
+
+#[cfg(windows)]
+const CREATE_NEW_CONSOLE: u32 = 0x0000_0010;
+
+/// The terminals tried on Linux, in order, with what goes before the command to run.
+const TERMINALS: [(&str, &[&str]); 8] = [
+    ("xdg-terminal-exec", &[]),
+    ("x-terminal-emulator", &["-e"]),
+    ("gnome-terminal", &["--"]),
+    ("ptyxis", &["--"]),
+    ("konsole", &["-e"]),
+    ("alacritty", &["-e"]),
+    ("kitty", &[]),
+    ("xterm", &["-e"]),
+];
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Platform {
+    MacOs,
+    Linux,
+    Windows,
+}
+
+impl Platform {
+    /// The one the app runs on.
+    pub fn current() -> Self {
+        if cfg!(target_os = "macos") {
+            Self::MacOs
+        } else if cfg!(windows) {
+            Self::Windows
+        } else {
+            Self::Linux
+        }
+    }
+}
+
+/// The setting up of Taskwarrior on a machine that lacks it or its `.taskrc`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Setup {
+    /// The SSH host. `None` is this computer.
+    host: Option<String>,
+    /// Whether `task` is missing, not only the `.taskrc`.
+    installs: bool,
+}
+
+impl Setup {
+    pub fn new(host: Option<String>, installs: bool) -> Self {
+        Self { host, installs }
+    }
+
+    pub fn installs(&self) -> bool {
+        self.installs
+    }
+
+    /// The arguments of `ssh` that run the script on `host`. Without `BatchMode`, so that
+    /// passwords can be typed.
+    fn ssh_args(host: &str) -> [String; 4] {
+        // The login shell may not be a POSIX one.
+        let line = format!("sh -c {}", quote(SCRIPT));
+        ["-t".into(), "--".into(), host.into(), line]
+    }
+
+    /// The script to write before the terminal opens, and where in `directory`. `None` on
+    /// Windows, which runs `ssh` itself and has no `task` of this computer to set up.
+    pub fn script(&self, platform: Platform, directory: &Path) -> Option<(PathBuf, String)> {
+        let name = match platform {
+            // Terminal.app runs a `.command` file that is opened.
+            Platform::MacOs => "install-task.command",
+            Platform::Linux => "install-task.sh",
+            Platform::Windows => return None,
+        };
+        let text = match &self.host {
+            None => SCRIPT.to_owned(),
+            Some(host) => {
+                let words = Self::ssh_args(host).map(|word| quote(&word));
+                // The window would close on what `ssh` itself says.
+                format!(
+                    "#!/bin/sh\nssh {}\n[ $? != 255 ] || {{ printf 'Enter 키를 누르면 닫습니다.'; read -r _; }}\n",
+                    words.join(" ")
+                )
+            }
+        };
+        Some((directory.join(name), text))
+    }
+
+    /// The command that opens the terminal. `file` is that of `script`, and `installed` tells
+    /// whether a program is on the `PATH`.
+    pub fn command(
+        &self,
+        platform: Platform,
+        file: Option<&Path>,
+        installed: impl Fn(&str) -> bool,
+    ) -> io::Result<Command> {
+        // Only Windows has no file.
+        let Some(file) = file else {
+            let mut command = Command::new("ssh");
+            command.args(self.host.iter().flat_map(|host| Self::ssh_args(host)));
+            return Ok(command);
+        };
+        Ok(match platform {
+            Platform::MacOs => {
+                let mut command = Command::new("open");
+                command.arg(file);
+                command
+            }
+            _ => {
+                let Some((terminal, before)) = TERMINALS.iter().find(|(name, _)| installed(name))
+                else {
+                    let said = format!(
+                        "터미널을 찾을 수 없습니다. 터미널에서 직접 실행하세요:\nsh {}",
+                        quote(&file.to_string_lossy())
+                    );
+                    return Err(io::Error::new(io::ErrorKind::NotFound, said));
+                };
+                let mut command = Command::new(terminal);
+                command.args(*before).arg("sh").arg(file);
+                command
+            }
+        })
+    }
+
+    /// Opens a terminal window that runs the script, without waiting for it to finish.
+    /// `directory` is where the script is written.
+    pub fn open(&self, directory: &Path) -> io::Result<()> {
+        let platform = Platform::current();
+        let file = self.script(platform, directory);
+        if let Some((path, text)) = &file {
+            fs::create_dir_all(directory)?;
+            fs::write(path, text)?;
+            #[cfg(unix)]
+            fs::set_permissions(path, std::os::unix::fs::PermissionsExt::from_mode(0o755))?;
+        }
+        let path = file.as_ref().map(|(path, _)| path.as_path());
+        let mut command = self.command(platform, path, on_path)?;
+        #[cfg(windows)]
+        std::os::windows::process::CommandExt::creation_flags(&mut command, CREATE_NEW_CONSOLE);
+        let mut child = command.spawn()?;
+        // `open` returns at once, and says whether there was a terminal to open the file.
+        if platform == Platform::MacOs {
+            let status = child.wait()?;
+            if !status.success() {
+                return Err(io::Error::other(format!("open: {status}")));
+            }
+        } else {
+            // A terminal may run as long as its window is open.
+            thread::spawn(move || child.wait());
+        }
+        Ok(())
+    }
+}
+
+fn on_path(program: &str) -> bool {
+    std::env::var_os("PATH")
+        .is_some_and(|path| std::env::split_paths(&path).any(|dir| dir.join(program).is_file()))
+}

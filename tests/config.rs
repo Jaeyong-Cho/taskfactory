@@ -4,6 +4,7 @@ use std::fs;
 use std::time::Duration;
 
 use taskfactory::refresh::{Config, Error, ErrorKind, State, refresh};
+use taskfactory::setup::Setup;
 use tempfile::TempDir;
 
 /// A configuration on a computer with no `task` of its own, as on Windows. Neither program
@@ -49,6 +50,40 @@ fn without_a_file_or_a_local_task_says_where_to_write_one_and_how() {
     fs::write(&config.file, "task = '/usr/bin/task'\n").unwrap();
     config.local_task = None;
     assert_eq!(error(&config).kind, ErrorKind::NotConfigured);
+}
+
+#[test]
+fn offers_to_install_a_missing_task_only_where_no_path_is_configured() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut config = config(&dir, None);
+    config.local_task = Some("no-task".into());
+
+    let state = refresh(State::default(), &config);
+    assert_eq!(state.setup, Some(Setup::new(None, true)));
+
+    // Installing does not mend a wrong path.
+    fs::write(&config.file, "task = '/nowhere/task'\n").unwrap();
+    assert_eq!(refresh(state.clone(), &config).setup, None);
+
+    // Nor anything else that fails.
+    fs::write(&config.file, "host = \n").unwrap();
+    assert_eq!(refresh(state.clone(), &config).setup, None);
+    fs::write(&config.file, "host = 'a'\n").unwrap();
+    assert_eq!(refresh(state, &config).setup, None);
+}
+
+#[test]
+fn the_example_of_the_readme_is_a_file_the_app_accepts() {
+    let dir = tempfile::tempdir().unwrap();
+    let readme = include_str!("../README.md").replace('\r', "");
+    let (_, rest) = readme.split_once("```toml\n").expect("an example");
+    let (example, _) = rest.split_once("```").unwrap();
+    let config = config(&dir, Some(example));
+
+    let state = refresh(State::default(), &config);
+
+    assert_eq!(state.error.unwrap().kind, ErrorKind::SshNotFound);
+    assert_eq!(state.machines, ["my-server", "빌드 서버"]);
 }
 
 #[test]

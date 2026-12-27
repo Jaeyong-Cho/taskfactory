@@ -15,6 +15,7 @@ use std::time::{Duration, Instant};
 use chrono::{DateTime, Local, NaiveDateTime};
 use serde::{Deserialize, Deserializer};
 
+use crate::setup::Setup;
 use crate::ssh_config;
 
 /// Keeps a read from writing to the database (garbage collection, new recurrences) or
@@ -112,7 +113,7 @@ struct MachineSettings {
 }
 
 /// One word of a POSIX shell command, taken literally.
-fn quote(word: &str) -> String {
+pub(crate) fn quote(word: &str) -> String {
     format!("'{}'", word.replace('\'', r"'\''"))
 }
 
@@ -129,6 +130,8 @@ fn quote_path(path: &str) -> String {
 struct Source {
     /// The `task` program, on the host if there is one.
     task: PathBuf,
+    /// Whether the file names `task`.
+    configured: bool,
     ssh: Option<Ssh>,
     timeout: Duration,
 }
@@ -174,6 +177,7 @@ fn machines(config: &Config) -> Result<Vec<(String, Source)>, Error> {
     filled("host", host.as_deref())?;
     filled("task", task.as_deref())?;
     let remote = |host: String, task: Option<String>| Source {
+        configured: task.is_some(),
         task: task.unwrap_or_else(|| "task".into()).into(),
         ssh: Some(Ssh {
             program: config.ssh.clone(),
@@ -185,6 +189,7 @@ fn machines(config: &Config) -> Result<Vec<(String, Source)>, Error> {
         (Some(host), _) => Some((host.clone(), remote(host, task))),
         (None, Some(local)) => {
             let source = Source {
+                configured: task.is_some(),
                 task: task.map_or_else(|| local.clone(), |task| config.expand(&task)),
                 ssh: None,
                 timeout: config.timeout,
@@ -244,7 +249,13 @@ impl Source {
             return command;
         };
         // `ssh` hands the remote shell one line, so each word is quoted for it.
-        let remote: Vec<String> = [quote_path(&self.task.to_string_lossy())]
+        let mut program = vec![quote_path(&self.task.to_string_lossy())];
+        // A non-interactive shell on a Mac lacks Homebrew's directories.
+        if !self.configured {
+            let path = r#"PATH="$PATH:/opt/homebrew/bin:/usr/local/bin""#;
+            program.splice(..0, ["env".into(), path.into()]);
+        }
+        let remote: Vec<String> = program
             .into_iter()
             .chain(READ_ONLY.into_iter().chain(args.iter().copied()).map(quote))
             .collect();
@@ -275,6 +286,19 @@ impl Source {
         }
     }
 
+    /// What would mend a failed read, if setting Taskwarrior up would.
+    fn setup(&self, kind: ErrorKind) -> Option<Setup> {
+        let missing = matches!(
+            kind,
+            ErrorKind::TaskNotFound | ErrorKind::RemoteTaskNotFound | ErrorKind::NoTaskrc
+        );
+        // Installing does not mend a wrong `task` path.
+        (missing && !self.configured).then(|| {
+            let host = self.ssh.as_ref().map(|ssh| ssh.host.clone());
+            Setup::new(host, kind != ErrorKind::NoTaskrc)
+        })
+    }
+
     fn program(&self) -> String {
         let task = self.task.display();
         match &self.ssh {
@@ -294,6 +318,8 @@ pub struct State {
     pub context: Option<String>,
     /// Why the last refresh failed. `summaries` then still holds what was read before.
     pub error: Option<Error>,
+    /// Offered when the last refresh failed for lack of Taskwarrior or its `.taskrc`.
+    pub setup: Option<Setup>,
     /// When `summaries` was read. `None` until a refresh succeeds.
     pub refreshed_at: Option<DateTime<Local>>,
     /// The names of the machines when the file could last be read.
@@ -337,9 +363,11 @@ impl Error {
 impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
         let summary = match self.kind {
-            ErrorKind::TaskNotFound => "`task` 프로그램을 찾을 수 없습니다.",
+            ErrorKind::TaskNotFound => {
+                "`task` 프로그램을 찾을 수 없습니다. Taskwarrior를 설치하거나 설정 파일의 `task` 경로를 확인하세요."
+            }
             ErrorKind::NoTaskrc => {
-                "`.taskrc` 파일이 없습니다. 터미널에서 `task`를 한 번 실행해 만드세요."
+                "`.taskrc` 파일이 없습니다. 터미널에서 `task`를 한 번 실행하면 만들 수 있습니다."
             }
             ErrorKind::BadOutput => "`task`의 출력을 읽을 수 없습니다.",
             ErrorKind::SshNotFound => "`ssh` 프로그램을 찾을 수 없습니다. OpenSSH를 설치하세요.",
@@ -351,7 +379,7 @@ impl fmt::Display for Error {
                 "SSH 호스트 키를 확인할 수 없습니다. 터미널에서 `ssh`로 한 번 접속해 등록하세요."
             }
             ErrorKind::RemoteTaskNotFound => {
-                "원격에서 `task`를 찾을 수 없습니다. 설정 파일의 `task`에 전체 경로를 적으세요."
+                "원격에서 `task`를 찾을 수 없습니다. Taskwarrior를 설치하거나 설정 파일의 `task`에 전체 경로를 적으세요."
             }
             ErrorKind::Timeout => "제한 시간 안에 응답이 없습니다.",
             ErrorKind::NotConfigured => {
@@ -526,13 +554,17 @@ pub fn refresh(mut previous: State, config: &Config) -> State {
         previous.machines = machines.iter().map(|(name, _)| name.clone()).collect();
         Source::attached(machines, config)
     });
-    match source.and_then(|source| read(&source)) {
+    let mut setup = None;
+    let read = source
+        .and_then(|source| read(&source).inspect_err(|error| setup = source.setup(error.kind)));
+    match read {
         Ok(state) => State {
             machines: previous.machines,
             ..state
         },
         Err(error) => State {
             error: Some(error),
+            setup,
             ..previous
         },
     }
@@ -560,6 +592,7 @@ fn read(source: &Source) -> Result<State, Error> {
         blocking: uuids(source, &["+BLOCKING", "_uuids"])?,
         context: context.map(|context| context.name),
         error: None,
+        setup: None,
         refreshed_at: Some(Local::now()),
         machines: Vec::new(),
     })
