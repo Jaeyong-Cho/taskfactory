@@ -101,10 +101,11 @@ pub fn style_row(row: Stateful<Div>, task: &Task, cx: &App) -> Stateful<Div> {
     }
 }
 
-/// The state circle's colors for a completed, an active and an idle Task; the statistics stack bars in them.
-pub const COMPLETED: u32 = 0x3b82f6;
-pub const ACTIVE: u32 = 0x30a46c;
-pub const IDLE: u32 = 0xa8a29a;
+/// The state circle's colors for a completed, an active and an idle Task; the statistics draw bars in them.
+/// Token's `bright_blue`, `gsign_add` and `gsign_untracked`, which the component theme has no color for.
+pub const COMPLETED: u32 = 0x40678a;
+pub const ACTIVE: u32 = 0x23831e;
+pub const IDLE: u32 = 0xa5a29b;
 
 /// Whether the Task is completed, active, blocked, both of these or none, as a colored circle.
 /// The ring shows how many dependencies are finished, full without any. A rotating arc of the same size replaces it while the Task is active.

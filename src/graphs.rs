@@ -27,7 +27,6 @@ fn chart(
     period: Period,
     weeks: &[Bucket],
     value: impl Fn(&Bucket) -> f64 + 'static,
-    cx: &App,
 ) -> impl IntoElement {
     v_flex()
         .flex_1()
@@ -40,10 +39,7 @@ fn chart(
                     .id(title.to_owned())
                     .band(move |w| period.label(w.start))
                     .value(value)
-                    .fill({
-                        let color = cx.theme().chart_1;
-                        move |_, _, _, _| color
-                    })
+                    .fill(|_, _, _, _| rgb(theme::COMPLETED))
                     .tick_margin(label_stride(weeks.len()))
                     .value_axis(true),
             ),
@@ -189,12 +185,8 @@ pub fn panel(period: Period, weeks: &[Bucket], picker: impl IntoElement, cx: &Ap
             .items_start()
             .gap_4()
             .child(stacked("Burndown", period, weeks, cx))
-            .child(chart(
-                "평균 완료 시간 (시간)",
-                period,
-                weeks,
-                |w| hours(w.average),
-                cx,
-            )),
+            .child(chart("평균 완료 시간 (시간)", period, weeks, |w| {
+                hours(w.average)
+            })),
     )
 }
