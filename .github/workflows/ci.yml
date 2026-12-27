@@ -105,10 +105,14 @@ jobs:
       # `cargo build` would compile GPUI again without the dev-dependency features.
       - run: cargo test --release --locked
       - if: runner.os == 'Windows'
+        run: '& "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" assets\taskfactory.iss'
+      - if: runner.os == 'Windows'
         uses: actions/upload-artifact@v7
         with:
           name: taskfactory-windows
-          path: target/release/taskfactory.exe
+          path: |
+            target/release/taskfactory.exe
+            target/release/taskfactory-windows-x64-setup.exe
           if-no-files-found: error
       - if: runner.os == 'macOS'
         run: scripts/bundle-macos.sh target
