@@ -6,6 +6,8 @@ use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
+use crate::language::Language;
+
 /// The size the window had when the app quit. Its position is not remembered.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -19,11 +21,13 @@ pub enum WindowSize {
     },
 }
 
-/// The widths of the panels, `None` for one the user has not set, and the size of the window.
+/// The widths of the panels and the language, `None` for one the user has not set, and the size of
+/// the window.
 #[derive(Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Layout {
     pub side_width: Option<f32>,
     pub detail_width: Option<f32>,
+    pub language: Option<Language>,
     #[serde(default)]
     pub window: WindowSize,
 }

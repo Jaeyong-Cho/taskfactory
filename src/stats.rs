@@ -5,6 +5,7 @@ use chrono::{
     DateTime, Datelike as _, Duration, Local, Months, NaiveDateTime, NaiveTime, Timelike as _,
 };
 
+use crate::language::tr;
 use crate::refresh::Summary;
 
 /// The length of the spans the Tasks are counted in.
@@ -69,18 +70,18 @@ impl Period {
     /// The span's name, as the user picks it.
     pub fn name(self) -> &'static str {
         match self {
-            Period::Hour => "시간별",
-            Period::Day => "일별",
-            Period::Week => "주별",
-            Period::Month => "월별",
-            Period::Year => "년별",
+            Period::Hour => tr("Hourly", "시간별"),
+            Period::Day => tr("Daily", "일별"),
+            Period::Week => tr("Weekly", "주별"),
+            Period::Month => tr("Monthly", "월별"),
+            Period::Year => tr("Yearly", "년별"),
         }
     }
 
     /// The chart label of the span starting at `start`.
     pub fn label(self, start: NaiveDateTime) -> String {
         match self {
-            Period::Hour => start.format("%H시"),
+            Period::Hour => start.format(tr("%H:00", "%H시")),
             Period::Day | Period::Week => start.format("%m/%d"),
             Period::Month => start.format("%y/%m"),
             Period::Year => start.format("%Y"),
@@ -89,12 +90,12 @@ impl Period {
     }
 }
 
-/// Whole days, hours and minutes without the zero units, such as `1일 2시간 5분`.
+/// Whole days, hours and minutes without the zero units, such as `1d 2h 5m`.
 pub fn format_duration(span: Duration) -> String {
     let units = [
-        (span.num_days(), "일"),
-        (span.num_hours() % 24, "시간"),
-        (span.num_minutes() % 60, "분"),
+        (span.num_days(), tr("d", "일")),
+        (span.num_hours() % 24, tr("h", "시간")),
+        (span.num_minutes() % 60, tr("m", "분")),
     ];
     let parts: Vec<String> = units
         .iter()
@@ -102,7 +103,7 @@ pub fn format_duration(span: Duration) -> String {
         .map(|(n, unit)| format!("{n}{unit}"))
         .collect();
     if parts.is_empty() {
-        "0분".into()
+        tr("0m", "0분").into()
     } else {
         parts.join(" ")
     }

@@ -37,7 +37,7 @@ fn reads_this_computer_with_the_carried_task_and_puts_it_back_when_it_is_gone() 
 
     let state = refresh(State::default(), &config);
     assert_eq!(state.error, None);
-    assert_eq!(state.machines, ["이 컴퓨터"]);
+    assert_eq!(state.machines, ["This computer"]);
 
     fs::write(&config.local_task, "not a program").unwrap();
     assert_eq!(refresh(state.clone(), &config).error, None);
@@ -95,7 +95,7 @@ fn the_example_of_the_readme_is_a_file_the_app_accepts() {
     let state = refresh(State::default(), &config);
 
     assert_eq!(state.error.unwrap().kind, ErrorKind::SshNotFound);
-    assert_eq!(state.machines, ["my-server", "빌드 서버"]);
+    assert_eq!(state.machines, ["my-server", "build server"]);
 }
 
 #[test]
@@ -166,7 +166,7 @@ fn lists_the_machines_in_order_named_by_their_host_unless_named() {
     let config = config(&dir, Some(text));
 
     let state = refresh(State::default(), &config);
-    assert_eq!(state.machines, ["이 컴퓨터", "b", "빌드 서버"]);
+    assert_eq!(state.machines, ["This computer", "b", "빌드 서버"]);
 }
 
 #[test]
@@ -208,7 +208,7 @@ fn lists_the_hosts_of_the_ssh_configuration_without_a_file() {
         Host *\n  User git\n";
     ssh_config(&dir, &mut config, "config", text);
 
-    assert_eq!(machines(&config), ["이 컴퓨터", "b", "a", "c"]);
+    assert_eq!(machines(&config), ["This computer", "b", "a", "c"]);
 }
 
 #[test]
@@ -224,7 +224,7 @@ fn follows_the_includes_of_the_ssh_configuration() {
 
     assert_eq!(
         machines(&config),
-        ["이 컴퓨터", "one", "two", "three", "last"]
+        ["This computer", "one", "two", "three", "last"]
     );
 }
 

@@ -8,7 +8,7 @@ The app runs the `task` command. On Windows it carries [`task.exe`](https://gith
 
 So that `task` also works in a terminal on Windows, the app looks for a `task.exe` on the `PATH` when it starts. If there is none, it runs the [installer of taskwarrior-powershell](https://github.com/Jaeyong-Cho/taskwarrior-powershell#install), which puts the latest one in `%LOCALAPPDATA%\Programs\taskwarrior-powershell` and adds that directory to your `PATH`. Open a new terminal to use it.
 
-Elsewhere, where `task` or its `.taskrc` is missing, a button under the error sets it up: **Taskwarrior 설치** or **Taskwarrior 설정**. The button opens a terminal, where you can type the passwords it asks for, and runs [`assets/install-task.sh`](assets/install-task.sh) on the machine whose tasks you are looking at. When it is done, return to the app, which refreshes by itself.
+Elsewhere, where `task` or its `.taskrc` is missing, a button under the error sets it up: **Install Taskwarrior** or **Set up Taskwarrior**. The button opens a terminal, where you can type the passwords it asks for, and runs [`assets/install-task.sh`](assets/install-task.sh) on the machine whose tasks you are looking at. When it is done, return to the app, which refreshes by itself.
 
 The script installs with Homebrew on a Mac, installing Homebrew first if there is none, and with `apt-get`, `dnf`, `pacman`, `zypper` or `apk` on Linux. On Windows the button is offered for SSH hosts only, since the app carries its own `task`. It creates an empty `~/.taskrc` if there is no `.taskrc`. There is no button when the configuration file names the `task` path.
 
@@ -16,25 +16,29 @@ The script installs with Homebrew on a Mac, installing Homebrew first if there i
 
 The app checks every 5 seconds whether the tasks have changed, and refreshes when they have. It also refreshes when you return to its window, and when you press the refresh button or Cmd+R (Ctrl+R on Linux and Windows). After a failed refresh it stops checking until one of these succeeds.
 
+## Language
+
+The app is in English or Korean. It starts in Korean when the language of your system is Korean, and in English otherwise. To switch, press the language button beside the refresh button. The app remembers your choice.
+
 ## SSH hosts
 
 The app shows the tasks of this computer, of the hosts in `~/.ssh/config`, and of those in `taskfactory/config.toml` under the configuration directory: `~/Library/Application Support` on macOS, `~/.config` on Linux, `%APPDATA%` on Windows. The app never asks for a password when it reads a host, so a host needs key-based access.
 
 ```toml
-host = "my-server"       # `~/.ssh/config`의 호스트 별칭 또는 user@주소
-task = "/usr/bin/task"   # 원격의 `task` 경로. 생략하면 `task`
+host = "my-server"       # host alias of `~/.ssh/config`, or user@address
+task = "/usr/bin/task"   # path of `task` on the host. `task` if left out
 
-[[machine]]              # 머신을 더 두려면 하나씩 추가
-name = "빌드 서버"       # 생략하면 host
+[[machine]]              # add one for each further machine
+name = "build server"    # host if left out
 host = "user@build"
-task = "~/bin/task"      # 생략하면 `task`
+task = "~/bin/task"      # `task` if left out
 ```
 
 With `host`, that machine is shown first instead of this computer.
 
 ## Updates
 
-When there is a new release, a button **업데이트** appears at the top right of the app. It installs the release, and **다시 시작** then opens the new version.
+When there is a new release, a button **Update** appears at the top right of the app. It installs the release, and **Restart** then opens the new version.
 
 ## Install on macOS
 

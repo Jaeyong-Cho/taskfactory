@@ -10,6 +10,7 @@ use gpui_kit::component::{
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
+use taskfactory::language::tr;
 use taskfactory::refresh::Task;
 
 /// The palette is Token's light one: <https://github.com/ThorstenRhau/token>.
@@ -202,7 +203,8 @@ pub fn app_icon(loading: bool, cx: &App) -> impl IntoElement {
     div()
         .id("app-icon")
         .when(loading, |icon| {
-            icon.role(Role::ProgressIndicator).aria_label("불러오는 중")
+            icon.role(Role::ProgressIndicator)
+                .aria_label(tr("Loading", "불러오는 중"))
         })
         .relative()
         .flex_shrink_0()

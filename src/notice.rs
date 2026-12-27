@@ -10,6 +10,7 @@ use gpui_kit::component::{
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
+use taskfactory::language::tr;
 use taskfactory::refresh::ErrorKind;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -27,18 +28,21 @@ impl Taskfactory {
     pub fn error_notice(&self, cx: &Context<Self>) -> Option<AnyElement> {
         let error = self.state.error.as_ref().or(self.page_error.as_ref())?;
         let (problem, remedy) = error.explained();
-        let read_at = self
-            .state
-            .refreshed_at
-            .map(|at| format!("마지막 갱신: {}", at.format("%Y-%m-%d %H:%M:%S")));
+        let read_at = self.state.refreshed_at.map(|at| {
+            format!(
+                "{}: {}",
+                tr("Last refreshed", "마지막 갱신"),
+                at.format("%Y-%m-%d %H:%M:%S")
+            )
+        });
         let setup = self.state.setup.clone().map(|setup| {
             Button::new("setup")
                 .primary()
                 .small()
                 .label(if setup.installs() {
-                    "Taskwarrior 설치"
+                    tr("Install Taskwarrior", "Taskwarrior 설치")
                 } else {
-                    "Taskwarrior 설정"
+                    tr("Set up Taskwarrior", "Taskwarrior 설정")
                 })
                 .on_click(cx.listener(move |this, _, _, cx| this.set_up(setup.clone(), cx)))
         });
@@ -47,7 +51,7 @@ impl Taskfactory {
             Button::new("retry")
                 .small()
                 .icon(IconName::RefreshCw)
-                .label("다시 시도")
+                .label(tr("Try again", "다시 시도"))
                 .loading(self.refresh_load.is_some())
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.search_changed(cx);
@@ -89,10 +93,16 @@ impl Taskfactory {
         let Update::Available(_, Some(error)) = &self.update else {
             return None;
         };
-        let remedy = "네트워크 연결을 확인한 뒤 업데이트 버튼을 다시 누르세요.";
+        let remedy = tr(
+            "Check the network connection, then press the update button again.",
+            "네트워크 연결을 확인한 뒤 업데이트 버튼을 다시 누르세요.",
+        );
         let notice = self.notice(
             Kind::Update,
-            "업데이트를 설치하지 못했습니다.",
+            tr(
+                "The update could not be installed.",
+                "업데이트를 설치하지 못했습니다.",
+            ),
             remedy,
             error,
             cx,
@@ -105,15 +115,21 @@ impl Taskfactory {
         let error = self.install_error.as_ref()?;
         let notice = self.notice(
             Kind::Install,
-            "터미널에서 쓸 task 명령을 설치하지 못했습니다.",
-            "앱은 그대로 쓸 수 있습니다. 네트워크 연결을 확인한 뒤 다시 시도하세요.",
+            tr(
+                "The task command for the terminal could not be installed.",
+                "터미널에서 쓸 task 명령을 설치하지 못했습니다.",
+            ),
+            tr(
+                "The app works without it. Check the network connection, then try again.",
+                "앱은 그대로 쓸 수 있습니다. 네트워크 연결을 확인한 뒤 다시 시도하세요.",
+            ),
             error,
             cx,
         );
         let retry = Button::new("retry-install")
             .small()
             .icon(IconName::RefreshCw)
-            .label("다시 시도")
+            .label(tr("Try again", "다시 시도"))
             .on_click(cx.listener(|this, _, _, cx| this.install_task(cx)));
         Some(
             notice.child(
@@ -176,7 +192,11 @@ impl Taskfactory {
         })
         .ghost()
         .small()
-        .label(if shown { "접기" } else { "자세히" })
+        .label(if shown {
+            tr("Hide details", "접기")
+        } else {
+            tr("Show details", "자세히")
+        })
         .on_click(cx.listener(move |this, _, _, cx| {
             this.explained = (!shown).then_some(kind);
             cx.notify();

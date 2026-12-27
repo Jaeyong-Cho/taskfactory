@@ -7,6 +7,7 @@ use std::path::PathBuf;
 use std::process::Command;
 use std::str::FromStr;
 
+use crate::language::tr;
 use crate::setup::{Platform, powershell};
 
 const REPOSITORY: &str = "https://github.com/Jaeyong-Cho/taskfactory";
@@ -79,13 +80,20 @@ pub fn install(version: Version) -> io::Result<PathBuf> {
     let (path, mut command) = match Platform::current() {
         Platform::MacOs => ("/Applications/taskfactory.app".into(), bash()),
         Platform::Linux => {
-            let home = dirs::home_dir()
-                .ok_or_else(|| io::Error::other("홈 디렉터리를 찾을 수 없습니다."))?;
+            let home = dirs::home_dir().ok_or_else(|| {
+                io::Error::other(tr(
+                    "The home directory was not found.",
+                    "홈 디렉터리를 찾을 수 없습니다.",
+                ))
+            })?;
             (home.join(".local/bin/taskfactory"), bash())
         }
         Platform::Windows => {
             let data = dirs::data_local_dir().ok_or_else(|| {
-                io::Error::other("로컬 애플리케이션 데이터 디렉터리를 찾을 수 없습니다.")
+                io::Error::other(tr(
+                    "The local application data directory was not found.",
+                    "로컬 애플리케이션 데이터 디렉터리를 찾을 수 없습니다.",
+                ))
             })?;
             let script = format!("Invoke-RestMethod '{scripts}.ps1' | Invoke-Expression");
             (

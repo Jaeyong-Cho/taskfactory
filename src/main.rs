@@ -27,6 +27,7 @@ use gpui_kit::component::{
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use taskfactory::filter::Filter;
+use taskfactory::language::{Language, tr};
 use taskfactory::layout::{Layout, WindowSize};
 use taskfactory::refresh::{self, Config, PAGE_SIZE, State};
 use taskfactory::setup::{self, Platform, Setup};
@@ -47,7 +48,8 @@ const UPDATE_INTERVAL: Duration = Duration::from_secs(5 * 60);
 
 struct TableColumn {
     key: &'static str,
-    name: &'static str,
+    /// In English and in Korean.
+    name: (&'static str, &'static str),
     /// Until the user resizes it.
     width: f32,
     cell: fn(&refresh::Task, DateTime<Local>) -> AnyElement,
@@ -56,13 +58,13 @@ struct TableColumn {
 const COLUMNS: [TableColumn; 9] = [
     TableColumn {
         key: "state",
-        name: "상태",
+        name: ("State", "상태"),
         width: 80.,
         cell: |task, _| theme::state_circle(task).into_any_element(),
     },
     TableColumn {
         key: "blocking",
-        name: "Blocking",
+        name: ("Blocking", "Blocking"),
         width: 75.,
         cell: |task, _| {
             h_flex()
@@ -73,7 +75,7 @@ const COLUMNS: [TableColumn; 9] = [
     },
     TableColumn {
         key: "elapsed",
-        name: "소요",
+        name: ("Elapsed", "소요"),
         width: 90.,
         cell: |task, now| {
             task.summary
@@ -84,19 +86,19 @@ const COLUMNS: [TableColumn; 9] = [
     },
     TableColumn {
         key: "urgency",
-        name: "Urgency",
+        name: ("Urgency", "Urgency"),
         width: 70.,
         cell: |task, _| format!("{:.1}", task.urgency).into_any_element(),
     },
     TableColumn {
         key: "description",
-        name: "설명",
+        name: ("Description", "설명"),
         width: 240.,
         cell: |task, _| task.description.clone().into_any_element(),
     },
     TableColumn {
         key: "due",
-        name: "마감",
+        name: ("Due", "마감"),
         width: 140.,
         cell: |task, _| {
             task.due
@@ -106,7 +108,7 @@ const COLUMNS: [TableColumn; 9] = [
     },
     TableColumn {
         key: "project",
-        name: "프로젝트",
+        name: ("Project", "프로젝트"),
         width: 170.,
         cell: |task, _| {
             h_flex()
@@ -117,7 +119,7 @@ const COLUMNS: [TableColumn; 9] = [
     },
     TableColumn {
         key: "tags",
-        name: "태그",
+        name: ("Tags", "태그"),
         width: 160.,
         cell: |task, _| {
             h_flex()
@@ -129,7 +131,7 @@ const COLUMNS: [TableColumn; 9] = [
     },
     TableColumn {
         key: "priority",
-        name: "우선순위",
+        name: ("Priority", "우선순위"),
         width: 70.,
         cell: |task, _| task.priority.clone().into_any_element(),
     },
@@ -154,7 +156,7 @@ impl TableDelegate for TaskRows {
     fn column(&self, col: usize, _: &App) -> Column {
         let column = &COLUMNS[col];
         let width = self.widths.get(col).copied().unwrap_or(px(column.width));
-        Column::new(column.key, column.name).width(width)
+        Column::new(column.key, tr(column.name.0, column.name.1)).width(width)
     }
 
     /// Keeps the selection on its Task when a refresh reorders the rows.
@@ -214,12 +216,11 @@ struct Taskfactory {
     side_open: bool,
     /// Selecting a Task opens the detail panel. It shows only while the table has that Task.
     detail: detail::View,
-    /// The widths of the panels whose edge the user has dragged, now or in an earlier run, and
-    /// the size of the window.
+    /// The widths of the panels whose edge the user has dragged and the language they have
+    /// switched to, now or in an earlier run, and the size of the window.
     layout: Layout,
-    /// Whether an edge was dragged or the window resized in this run, so that `layout` is to be
-    /// saved.
-    resized: bool,
+    /// Whether `layout` changed in this run, so that it is to be saved.
+    layout_changed: bool,
     table: Entity<TableState<TaskRows>>,
     search: Entity<InputState>,
     /// The UUIDs of the Tasks the `Filter` shows, in order.
@@ -307,7 +308,7 @@ impl Taskfactory {
             side_open: true,
             detail: detail::View::Closed,
             layout,
-            resized: false,
+            layout_changed: false,
             table,
             search,
             rows: Vec::new(),
@@ -345,7 +346,7 @@ impl Taskfactory {
                     height: size.height.into(),
                 }
             };
-            this.resized = true;
+            this.layout_changed = true;
         })
         .detach();
         // Not on drop: a drag released outside the window never drops.
@@ -431,7 +432,7 @@ impl Taskfactory {
                 cx.notify();
             }
             Ok(_) => {}
-            Err(error) => eprintln!("업데이트 확인: {error}"),
+            Err(error) => eprintln!("{}: {error}", tr("Update check", "업데이트 확인")),
         }
     }
 
@@ -460,15 +461,21 @@ impl Taskfactory {
             Update::None => return None,
             &Update::Available(version, _) => button
                 .icon(IconName::Download)
-                .label("업데이트")
-                .tooltip(format!("v{version} 설치"))
+                .label(tr("Update", "업데이트"))
+                .tooltip(tr(
+                    format!("Install v{version}"),
+                    format!("v{version} 설치"),
+                ))
                 .on_click(cx.listener(move |this, _, _, cx| this.install_update(version, cx))),
-            Update::Installing => button.label("설치 중…").loading(true).disabled(true),
+            Update::Installing => button
+                .label(tr("Installing…", "설치 중…"))
+                .loading(true)
+                .disabled(true),
             Update::Installed(path) => {
                 let path = path.clone();
                 button
-                    .label("다시 시작")
-                    .tooltip("새 버전으로 다시 시작")
+                    .label(tr("Restart", "다시 시작"))
+                    .tooltip(tr("Restart into the new version", "새 버전으로 다시 시작"))
                     .on_click(move |_, _, cx| {
                         cx.set_restart_path(path.clone());
                         cx.restart();
@@ -478,8 +485,18 @@ impl Taskfactory {
         Some(div().mr_2().occlude().child(button))
     }
 
+    fn switch_language(&mut self, cx: &mut Context<Self>) {
+        let language = Language::current().other();
+        select_language(language);
+        self.layout.language = Some(language);
+        self.layout_changed = true;
+        // The table keeps the names of its columns.
+        self.table.update(cx, |table, cx| table.refresh(cx));
+        cx.notify();
+    }
+
     fn save_layout(&self) {
-        if !self.resized {
+        if !self.layout_changed {
             return;
         }
         let Some(file) = layout_file() else {
@@ -589,7 +606,10 @@ impl Taskfactory {
             };
             // Fails only once the window is gone.
             let _ = this.update(cx, |this, cx| {
-                this.setup_error = Some(format!("설정을 마치지 못했습니다. {error}"));
+                this.setup_error = Some(format!(
+                    "{} {error}",
+                    tr("The setup did not finish.", "설정을 마치지 못했습니다.")
+                ));
                 cx.notify();
             });
         })
@@ -864,11 +884,15 @@ impl Taskfactory {
             .justify_center()
             .gap_2()
             .text_sm()
-            .child(button("previous-page", "이전", page.checked_sub(1)))
+            .child(button(
+                "previous-page",
+                tr("Previous", "이전"),
+                page.checked_sub(1),
+            ))
             .child(format!("{first}–{last} / {total}"))
             .child(button(
                 "next-page",
-                "다음",
+                tr("Next", "다음"),
                 (last < total).then_some(page + 1),
             ))
     }
@@ -899,8 +923,14 @@ fn config() -> Config {
     }
 }
 
-/// Where the app keeps the panel widths and the window size. Not in `config.toml`, which is the
-/// user's own. `None` when the OS has no local data directory.
+/// Has the app and its UI components speak `language`.
+fn select_language(language: Language) {
+    language.select();
+    gpui_kit::component::set_locale(language.code());
+}
+
+/// Where the app keeps the panel widths, the window size and the language. Not in `config.toml`,
+/// which is the user's own. `None` when the OS has no local data directory.
 fn layout_file() -> Option<PathBuf> {
     Some(
         dirs::data_local_dir()?
@@ -949,11 +979,20 @@ impl Render for Taskfactory {
             let filter = &self.filter;
             let (icon, text) =
                 if !filter.search.is_empty() || filter.project.is_some() || filter.tag.is_some() {
-                    (IconName::Search, "조건에 맞는 Task가 없습니다.")
+                    (
+                        IconName::Search,
+                        tr("No tasks match.", "조건에 맞는 Task가 없습니다."),
+                    )
                 } else if completed > 0 {
-                    (IconName::CircleCheck, "모든 Task를 완료했습니다.")
+                    (
+                        IconName::CircleCheck,
+                        tr("All tasks are completed.", "모든 Task를 완료했습니다."),
+                    )
                 } else {
-                    (IconName::Inbox, "아직 Task가 없습니다.")
+                    (
+                        IconName::Inbox,
+                        tr("There are no tasks yet.", "아직 Task가 없습니다."),
+                    )
                 };
             v_flex()
                 .flex_1()
@@ -993,9 +1032,9 @@ impl Render for Taskfactory {
                     })
                     .disabled(!has_side)
                     .tooltip(if side_shown {
-                        "사이드 패널 접기"
+                        tr("Hide the side panel", "사이드 패널 접기")
                     } else {
-                        "사이드 패널 펼치기"
+                        tr("Show the side panel", "사이드 패널 펼치기")
                     })
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.side_open = !this.side_open;
@@ -1015,10 +1054,17 @@ impl Render for Taskfactory {
                     })
                     .selected(hiding)
                     .disabled(completed == 0)
-                    .tooltip(format!(
-                        "완료된 Task {} ({completed})",
-                        if hiding { "보기" } else { "숨기기" }
-                    ))
+                    .tooltip(if hiding {
+                        tr(
+                            format!("Show completed tasks ({completed})"),
+                            format!("완료된 Task 보기 ({completed})"),
+                        )
+                    } else {
+                        tr(
+                            format!("Hide completed tasks ({completed})"),
+                            format!("완료된 Task 숨기기 ({completed})"),
+                        )
+                    })
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.filter.hide_completed = !this.filter.hide_completed;
                         this.filter_changed(cx);
@@ -1032,9 +1078,9 @@ impl Render for Taskfactory {
                     .icon(IconName::ChartPie)
                     .selected(self.show_stats)
                     .tooltip(if self.show_stats {
-                        "통계 숨기기"
+                        tr("Hide the statistics", "통계 숨기기")
                     } else {
-                        "통계 보기"
+                        tr("Show the statistics", "통계 보기")
                     })
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.show_stats = !this.show_stats;
@@ -1047,8 +1093,18 @@ impl Render for Taskfactory {
                     .ghost()
                     .small()
                     .icon(IconName::RefreshCw)
-                    .tooltip_with_action("새로고침", &Refresh, None)
+                    .tooltip_with_action(tr("Refresh", "새로고침"), &Refresh, None)
                     .on_click(cx.listener(|this, _, _, cx| this.load(cx))),
+            )
+            .child(
+                Button::new("language")
+                    .occlude()
+                    .ghost()
+                    .small()
+                    .icon(IconName::Languages)
+                    // In the language a click switches to, for whoever cannot read this one.
+                    .tooltip(tr("한국어로 전환", "Switch to English"))
+                    .on_click(cx.listener(|this, _, _, cx| this.switch_language(cx))),
             )
             .child(div().flex_1())
             .children(self.update_button(cx))
@@ -1059,7 +1115,7 @@ impl Render for Taskfactory {
                     .child(
                         Input::new(&self.search)
                             .small()
-                            .aria_label("검색")
+                            .aria_label(tr("Search", "검색"))
                             .prefix(
                                 Icon::new(IconName::Search)
                                     .size_4()
@@ -1084,7 +1140,7 @@ impl Render for Taskfactory {
                     .ghost()
                     .small()
                     .icon(IconName::Search)
-                    .tooltip("검색")
+                    .tooltip(tr("Search", "검색"))
                     .on_click(cx.listener(|this, _, window, cx| {
                         this.search.focus_handle(cx).focus(window, cx);
                     }))
@@ -1102,9 +1158,9 @@ impl Render for Taskfactory {
                         })
                         .disabled(selected.is_none())
                         .tooltip(if detailed.is_some() {
-                            "상세 패널 접기"
+                            tr("Hide the detail panel", "상세 패널 접기")
                         } else {
-                            "상세 패널 펼치기"
+                            tr("Show the detail panel", "상세 패널 펼치기")
                         })
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.detail = if this.detail == detail::View::Closed {
@@ -1222,7 +1278,7 @@ impl Render for Taskfactory {
                             this.layout.detail_width = Some(width.into())
                         }
                     }
-                    this.resized = true;
+                    this.layout_changed = true;
                     cx.notify();
                 },
             ))
@@ -1278,6 +1334,7 @@ fn main() {
             let layout = layout_file()
                 .map(|file| Layout::load(&file))
                 .unwrap_or_default();
+            select_language(layout.language.unwrap_or_else(Language::system));
             let options = WindowOptions {
                 window_bounds: Some(window_bounds(layout.window, cx)),
                 // Ties the window to its desktop entry, and so its icon, on Linux.
