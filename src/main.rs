@@ -99,8 +99,13 @@ const COLUMNS: [TableColumn; 9] = [
     TableColumn {
         key: "project",
         name: "프로젝트",
-        width: 105.,
-        cell: |task, _| task.summary.project.clone().into_any_element(),
+        width: 170.,
+        cell: |task, _| {
+            h_flex()
+                .size_full()
+                .children(theme::Badge::project(&task.summary.project))
+                .into_any_element()
+        },
     },
     TableColumn {
         key: "tags",
@@ -110,12 +115,7 @@ const COLUMNS: [TableColumn; 9] = [
             h_flex()
                 .h_full()
                 .gap_1()
-                .children(
-                    task.summary
-                        .tags
-                        .iter()
-                        .map(|tag| theme::TagBadge::new(tag)),
-                )
+                .children(task.summary.tags.iter().map(|tag| theme::Badge::tag(tag)))
                 .into_any_element()
         },
     },
