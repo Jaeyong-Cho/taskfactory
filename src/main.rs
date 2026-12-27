@@ -1004,6 +1004,14 @@ impl Render for Taskfactory {
                         cx.notify();
                     })),
             )
+            .child(
+                Button::new("refresh")
+                    .ghost()
+                    .small()
+                    .icon(IconName::RefreshCw)
+                    .tooltip_with_action("새로고침", &Refresh, None)
+                    .on_click(cx.listener(|this, _, _, cx| this.load(cx))),
+            )
             .child(div().flex_1())
             .children(self.update_button(cx))
             // Off the detail panel, which would cut the focus ring.
