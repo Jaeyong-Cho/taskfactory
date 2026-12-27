@@ -89,6 +89,25 @@ impl Period {
     }
 }
 
+/// Whole days, hours and minutes without the zero units, such as `1일 2시간 5분`.
+pub fn format_duration(span: Duration) -> String {
+    let units = [
+        (span.num_days(), "일"),
+        (span.num_hours() % 24, "시간"),
+        (span.num_minutes() % 60, "분"),
+    ];
+    let parts: Vec<String> = units
+        .iter()
+        .filter(|(n, _)| *n > 0)
+        .map(|(n, unit)| format!("{n}{unit}"))
+        .collect();
+    if parts.is_empty() {
+        "0분".into()
+    } else {
+        parts.join(" ")
+    }
+}
+
 /// One span of a `Period`.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Bucket {

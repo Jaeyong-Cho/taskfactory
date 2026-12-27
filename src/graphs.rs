@@ -10,7 +10,7 @@ use gpui_kit::component::{
     v_flex,
 };
 use gpui_kit::{prelude::FluentBuilder as _, *};
-use taskfactory::stats::{Bucket, Period};
+use taskfactory::stats::{Bucket, Period, format_duration};
 
 use crate::theme;
 
@@ -41,7 +41,9 @@ fn chart(
                     .value(value)
                     .fill(|_, _, _, _| rgb(theme::COMPLETED))
                     .tick_margin(label_stride(weeks.len()))
-                    .value_axis(true),
+                    .value_axis(true)
+                    .value_tick_format(format_hours)
+                    .tooltip_value(|_, hours| format_hours(hours).into()),
             ),
         )
 }
@@ -178,6 +180,10 @@ fn hours(duration: Option<Duration>) -> f64 {
     duration.map_or(0., |d| d.num_minutes() as f64 / 60.)
 }
 
+fn format_hours(hours: f64) -> String {
+    format_duration(Duration::minutes((hours * 60.).round() as i64))
+}
+
 /// `picker` chooses the `Period`.
 pub fn panel(period: Period, weeks: &[Bucket], picker: impl IntoElement, cx: &App) -> Div {
     v_flex().flex_shrink_0().p_3().gap_4().child(picker).child(
@@ -185,7 +191,7 @@ pub fn panel(period: Period, weeks: &[Bucket], picker: impl IntoElement, cx: &Ap
             .items_start()
             .gap_4()
             .child(stacked("Burndown", period, weeks, cx))
-            .child(chart("평균 완료 시간 (시간)", period, weeks, |w| {
+            .child(chart("평균 완료 시간", period, weeks, |w| {
                 hours(w.average)
             })),
     )

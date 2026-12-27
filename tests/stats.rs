@@ -1,7 +1,7 @@
 use chrono::{Duration, Local, NaiveDate, NaiveDateTime, TimeZone as _, Utc};
 use serde_json::json;
 use taskfactory::refresh::Summary;
-use taskfactory::stats::{Bucket, Period, bucketed};
+use taskfactory::stats::{Bucket, Period, bucketed, format_duration};
 
 /// Times are UTC strings as Taskwarrior exports them; the test zone makes no difference at noon.
 fn task(status: &str, entry: &str, end: Option<&str>) -> Summary {
@@ -150,4 +150,14 @@ fn counts_the_last_24_clock_hours_across_midnight() {
     assert_eq!(standing(20), (0, 0, 3));
     assert_eq!(standing(21), (0, 1, 3));
     assert_eq!(standing(22), (2, 1, 1));
+}
+
+#[test]
+fn formats_a_duration_as_whole_days_hours_and_minutes() {
+    let formatted = |minutes| format_duration(Duration::minutes(minutes));
+    assert_eq!(formatted(26 * 60 + 5), "1일 2시간 5분");
+    assert_eq!(formatted(90), "1시간 30분");
+    assert_eq!(formatted(3 * 24 * 60), "3일");
+    assert_eq!(formatted(24 * 60 + 5), "1일 5분");
+    assert_eq!(formatted(0), "0분");
 }
