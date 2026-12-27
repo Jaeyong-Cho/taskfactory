@@ -186,6 +186,8 @@ struct Taskfactory {
     show_stats: bool,
     /// The span the statistics are counted in.
     period: Period,
+    /// What the Task counts show per span.
+    stats_view: graphs::View,
     /// The projects and tags of the `State` to pick from, with their Task counts.
     projects: Vec<(String, usize)>,
     tags: Vec<(String, usize)>,
@@ -273,6 +275,7 @@ impl Taskfactory {
             trail: Trail::default(),
             show_stats: true,
             period: Period::Day,
+            stats_view: graphs::View::Total,
             projects: Vec::new(),
             tags: Vec::new(),
             unfolded: HashSet::from(["machines".to_owned()]),
@@ -907,7 +910,7 @@ impl Render for Taskfactory {
             );
         let weeks = (self.show_stats && self.state.refreshed_at.is_some())
             .then(|| taskfactory::stats::bucketed(summaries, Local::now(), self.period));
-        let picker = h_flex().gap_1().children(Period::ALL.map(|period| {
+        let period_picker = h_flex().gap_1().children(Period::ALL.map(|period| {
             Button::new(period.name())
                 .ghost()
                 .small()
@@ -915,6 +918,17 @@ impl Render for Taskfactory {
                 .selected(self.period == period)
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.period = period;
+                    cx.notify();
+                }))
+        }));
+        let view_picker = h_flex().gap_1().children(graphs::View::ALL.map(|view| {
+            Button::new(view.name())
+                .ghost()
+                .small()
+                .label(view.name())
+                .selected(self.stats_view == view)
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.stats_view = view;
                     cx.notify();
                 }))
         }));
@@ -931,7 +945,16 @@ impl Render for Taskfactory {
                         .map(|name| format!("Context: {name}")),
                 )
                 .children(error.clone())
-                .children(weeks.map(|weeks| graphs::panel(self.period, &weeks, picker, cx)))
+                .children(weeks.map(|weeks| {
+                    graphs::panel(
+                        self.period,
+                        period_picker,
+                        self.stats_view,
+                        view_picker,
+                        &weeks,
+                        cx,
+                    )
+                }))
                 .children(placeholder)
                 .when(!empty, |view| {
                     view.child(

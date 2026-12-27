@@ -129,6 +129,10 @@ pub fn tick_step(max: usize, steps: usize) -> usize {
 pub struct Bucket {
     /// When it begins, in local time.
     pub start: NaiveDateTime,
+    /// The Tasks created in the span.
+    pub created: usize,
+    /// Those completed in it.
+    pub completed: usize,
     /// Of the Tasks completed in the span, from creation to completion. `None` if there are none.
     pub average: Option<Duration>,
     /// Of the Tasks created by the end of the span, those completed by then.
@@ -170,6 +174,11 @@ pub fn bucketed(tasks: &[Summary], now: DateTime<Local>, period: Period) -> Vec<
                 .count();
             Bucket {
                 start,
+                created: tasks
+                    .iter()
+                    .filter(|t| span(t.entry) == Some(start))
+                    .count(),
+                completed: done.len(),
                 average,
                 total_completed,
                 in_progress,

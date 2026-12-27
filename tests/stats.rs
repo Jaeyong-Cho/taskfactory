@@ -167,3 +167,22 @@ fn value_axis_ticks_are_round_whole_numbers_that_reach_the_maximum() {
     let steps = [0, 3, 4, 5, 9, 20, 21, 95, 1000].map(|max| tick_step(max, 4));
     assert_eq!(steps, [1, 1, 1, 2, 5, 5, 10, 25, 250]);
 }
+
+#[test]
+fn counts_the_tasks_created_and_completed_in_each_span() {
+    let now = Local.with_ymd_and_hms(2026, 12, 23, 12, 0, 0).unwrap();
+    let tasks = [
+        task("completed", "20261221T120000Z", Some("20261223T120000Z")),
+        // Created the week before, so only its completion counts in this one.
+        task("completed", "20261219T120000Z", Some("20261223T120000Z")),
+        task("pending", "20261222T120000Z", None),
+        // Older than the chart reaches back.
+        task("pending", "20250101T120000Z", None),
+    ];
+    let weeks = bucketed(&tasks, now, Period::Week);
+    let counts: Vec<_> = weeks[9..]
+        .iter()
+        .map(|w| (w.created, w.completed))
+        .collect();
+    assert_eq!(counts, [(0, 0), (1, 0), (2, 2)]);
+}
