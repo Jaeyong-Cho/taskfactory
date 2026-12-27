@@ -5,7 +5,8 @@ use std::time::Duration;
 
 use chrono::{DateTime, Local, TimeDelta};
 use gpui_kit::component::{
-    ActiveTheme as _, Theme, ThemeConfig, ThemeMode, h_flex, progress::ProgressCircle,
+    ActiveTheme as _, Sizable as _, Theme, ThemeConfig, ThemeMode, h_flex,
+    progress::ProgressCircle, tag::Tag,
 };
 use gpui_kit::*;
 use taskfactory::refresh::Task;
@@ -101,6 +102,45 @@ pub fn style_row(row: Stateful<Div>, task: &Task, cx: &App) -> Stateful<Div> {
     }
 }
 
+const TAG_COLORS: usize = 6;
+
+/// Picks a tag's color by its name. The hash is our own, so the color stays the same in every build.
+fn tag_color(tag: &str) -> usize {
+    let hash = tag.bytes().fold(0u32, |hash, byte| {
+        hash.wrapping_mul(31).wrapping_add(byte.into())
+    });
+    hash as usize % TAG_COLORS
+}
+
+/// A tag's name in its own color.
+#[derive(IntoElement)]
+pub struct TagBadge(SharedString);
+
+impl TagBadge {
+    pub fn new(tag: &str) -> Self {
+        Self(tag.to_owned().into())
+    }
+}
+
+impl RenderOnce for TagBadge {
+    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+        let theme = cx.theme();
+        let colors: [Hsla; TAG_COLORS] = [
+            theme.red,
+            theme.green,
+            theme.blue,
+            theme.yellow,
+            theme.magenta,
+            theme.cyan,
+        ];
+        let color = colors[tag_color(&self.0)];
+        Tag::custom(color.opacity(0.12), color, color.opacity(0.3))
+            .small()
+            .flex_shrink_0()
+            .child(self.0)
+    }
+}
+
 /// The state circle's colors for a completed, an active and an idle Task; the statistics draw bars in them.
 /// Token's `bright_blue`, `gsign_add` and `gsign_untracked`, which the component theme has no color for.
 pub const COMPLETED: u32 = 0x40678a;
@@ -170,7 +210,7 @@ mod tests {
     use taskfactory::refresh::Task;
 
     // Not `super::*`: GPUI's own `test` attribute would come with it.
-    use super::{Rule, TOKEN_LIGHT, rule};
+    use super::{Rule, TOKEN_LIGHT, rule, tag_color};
 
     fn now() -> DateTime<Local> {
         Local.with_ymd_and_hms(2027, 1, 15, 12, 0, 0).unwrap()
@@ -240,6 +280,13 @@ mod tests {
             let actual = rule(&task(fields.clone(), blocked), now());
             assert_eq!(actual, expected, "{fields}, blocked: {blocked}");
         }
+    }
+
+    #[test]
+    fn the_common_tags_have_colors_of_their_own() {
+        let colors = ["ticket", "spec", "ready-for-agent", "ready-for-human"].map(tag_color);
+        let distinct: std::collections::HashSet<_> = colors.iter().collect();
+        assert_eq!(distinct.len(), colors.len(), "{colors:?}");
     }
 
     /// The component library drops a key it does not know, or a color it cannot read, in silence.
