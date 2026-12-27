@@ -62,16 +62,13 @@ jobs:
           name: taskfactory-windows
           path: target/release/taskfactory.exe
           if-no-files-found: error
-      # tar keeps the executable bit, which an artifact upload drops.
       - if: runner.os == 'macOS'
-        run: |
-          scripts/bundle-macos.sh target
-          tar -czf taskfactory-macos-arm64.tar.gz -C target taskfactory.app
+        run: scripts/bundle-macos.sh target
       - if: runner.os == 'macOS'
         uses: actions/upload-artifact@v7
         with:
           name: taskfactory-macos
-          path: taskfactory-macos-arm64.tar.gz
+          path: target/taskfactory-macos-arm64.dmg
           if-no-files-found: error
 
   publish:

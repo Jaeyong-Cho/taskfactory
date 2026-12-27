@@ -1,5 +1,5 @@
 #!/bin/bash
-# Builds taskfactory.app around the release binary: scripts/bundle-macos.sh <output dir>
+# Builds taskfactory.app around the release binary, and a dmg to install it from: scripts/bundle-macos.sh <output dir>
 set -euo pipefail
 
 target=${CARGO_TARGET_DIR:-target}
@@ -36,3 +36,9 @@ cat >"$app/Contents/Info.plist" <<PLIST
 PLIST
 plutil -lint -s "$app/Contents/Info.plist"
 codesign --force --sign - "$app"
+
+# Opening the dmg shows the app beside a link to Applications to drag it onto.
+mkdir "$work/dmg"
+cp -R "$app" "$work/dmg/"
+ln -s /Applications "$work/dmg/Applications"
+hdiutil create -quiet -ov -volname taskfactory -srcfolder "$work/dmg" -format UDZO "$1/taskfactory-macos-arm64.dmg"
