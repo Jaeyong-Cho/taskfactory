@@ -26,15 +26,15 @@ use gpui_kit::component::{
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use taskfactory::filter::Filter;
-use taskfactory::layout::Layout;
+use taskfactory::layout::{Layout, WindowSize};
 use taskfactory::refresh::{self, Config, ErrorKind, PAGE_SIZE, State};
 use taskfactory::stats::Period;
 use taskfactory::trail::Trail;
 
 actions!(taskfactory, [Quit, Refresh, Back]);
 
-/// At first. Fits a laptop screen, and the column widths are chosen to fit in it beside the
-/// side and detail panels.
+/// On leaving maximized or fullscreen. Fits a laptop screen, and the column widths are chosen to
+/// fit in it beside the side and detail panels.
 const WINDOW_SIZE: Size<Pixels> = size(px(1400.), px(720.));
 
 struct TableColumn {
@@ -196,9 +196,11 @@ struct Taskfactory {
     side_open: bool,
     /// Selecting a Task opens the detail panel. It shows only while the table has that Task.
     detail: detail::View,
-    /// The widths of the panels whose edge the user has dragged, now or in an earlier run.
+    /// The widths of the panels whose edge the user has dragged, now or in an earlier run, and
+    /// the size of the window.
     layout: Layout,
-    /// Whether an edge was dragged in this run, so that `layout` is to be saved.
+    /// Whether an edge was dragged or the window resized in this run, so that `layout` is to be
+    /// saved.
     resized: bool,
     table: Entity<TableState<TaskRows>>,
     search: Entity<InputState>,
@@ -221,7 +223,7 @@ struct Taskfactory {
 }
 
 impl Taskfactory {
-    fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+    fn new(mut layout: Layout, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let rows = TaskRows {
             tasks: Vec::new(),
             widths: Vec::new(),
@@ -254,9 +256,6 @@ impl Taskfactory {
             }
         })
         .detach();
-        let mut layout = layout_file()
-            .map(|file| Layout::load(&file))
-            .unwrap_or_default();
         let within = |width: Option<f32>, clamp: fn(Pixels) -> Pixels| {
             width
                 .filter(|width| width.is_finite())
@@ -301,6 +300,22 @@ impl Taskfactory {
         })
         .detach();
         this.load(cx);
+        cx.observe_window_bounds(window, |this, window, _| {
+            this.layout.window = if window.is_fullscreen() {
+                WindowSize::Fullscreen
+            } else if window.is_maximized() {
+                // Asked apart: on macOS `window_bounds` never reports `Maximized`.
+                WindowSize::Maximized
+            } else {
+                let size = window.window_bounds().get_bounds().size;
+                WindowSize::Windowed {
+                    width: size.width.into(),
+                    height: size.height.into(),
+                }
+            };
+            this.resized = true;
+        })
+        .detach();
         // Not on drop: a drag released outside the window never drops.
         cx.on_app_quit(|this, _| {
             this.save_layout();
@@ -710,14 +725,30 @@ fn config() -> Config {
     }
 }
 
-/// Where the app keeps the panel widths. Not in `config.toml`, which is the user's own.
-/// `None` when the OS has no local data directory.
+/// Where the app keeps the panel widths and the window size. Not in `config.toml`, which is the
+/// user's own. `None` when the OS has no local data directory.
 fn layout_file() -> Option<PathBuf> {
     Some(
         dirs::data_local_dir()?
             .join("taskfactory")
             .join("layout.toml"),
     )
+}
+
+/// The window opens centered, in the state the `Layout` remembers.
+fn window_bounds(saved: WindowSize, cx: &App) -> WindowBounds {
+    let restored = Bounds::centered(None, WINDOW_SIZE, cx);
+    match saved {
+        WindowSize::Fullscreen => WindowBounds::Fullscreen(restored),
+        WindowSize::Windowed { width, height }
+            if [width, height]
+                .iter()
+                .all(|side| side.is_finite() && *side > 0.) =>
+        {
+            WindowBounds::centered(None, size(px(width), px(height)), cx)
+        }
+        _ => WindowBounds::Maximized(restored),
+    }
 }
 
 impl Render for Taskfactory {
@@ -1063,12 +1094,15 @@ fn main() {
             ]);
             cx.on_action(|_: &Quit, cx| cx.quit());
             cx.set_quit_mode(QuitMode::LastWindowClosed);
+            let layout = layout_file()
+                .map(|file| Layout::load(&file))
+                .unwrap_or_default();
             let options = WindowOptions {
-                window_bounds: Some(WindowBounds::centered(None, WINDOW_SIZE, cx)),
+                window_bounds: Some(window_bounds(layout.window, cx)),
                 ..TitleBar::window_options()
             };
             gpui_kit::open_window(options, cx, |window, cx| {
-                let view = cx.new(|cx| Taskfactory::new(window, cx));
+                let view = cx.new(|cx| Taskfactory::new(layout, window, cx));
                 // Global, so that the keys work wherever the focus is, or with none.
                 let target = view.clone();
                 cx.on_action(move |_: &Refresh, cx| target.update(cx, Taskfactory::load));
