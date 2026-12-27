@@ -28,6 +28,7 @@ use gpui_kit::*;
 use taskfactory::filter::Filter;
 use taskfactory::layout::{Layout, WindowSize};
 use taskfactory::refresh::{self, Config, ErrorKind, PAGE_SIZE, State};
+use taskfactory::setup::Setup;
 use taskfactory::stats::Period;
 use taskfactory::trail::Trail;
 
@@ -216,6 +217,8 @@ struct Taskfactory {
     page_load: Option<Task<()>>,
     /// Why the last page, search or file failed.
     page_error: Option<refresh::Error>,
+    /// Why the terminal of the `Setup` did not open, or could not reach its host.
+    setup_error: Option<String>,
     /// Of the search on its way. Replacing it cancels the older one.
     search_load: Option<Task<()>>,
     /// Of the file to open on its way. Replacing it cancels the older one.
@@ -290,6 +293,7 @@ impl Taskfactory {
             selecting: None,
             page_load: None,
             page_error: None,
+            setup_error: None,
             search_load: None,
             file_load: None,
         };
@@ -409,6 +413,7 @@ impl Taskfactory {
         self.refresh_load = None;
         self.search_load = None;
         self.file_load = None;
+        self.setup_error = None;
         self.state = State {
             machines: mem::take(&mut self.state.machines),
             ..State::default()
@@ -425,6 +430,48 @@ impl Taskfactory {
         // With no rows left, this also drops the page's load and error.
         self.filter_changed(cx);
         self.load(cx);
+    }
+
+    /// Opens the terminal that sets Taskwarrior up. Returning from it activates the window,
+    /// which refreshes.
+    fn set_up(&mut self, setup: Setup, cx: &mut Context<Self>) {
+        self.setup_error = None;
+        cx.notify();
+        let directory = self.config.copies.clone();
+        let work = cx.background_spawn(async move { setup.open(&directory) });
+        cx.spawn(async move |this, cx| {
+            let Err(error) = work.await else {
+                return;
+            };
+            // Fails only once the window is gone.
+            let _ = this.update(cx, |this, cx| {
+                this.setup_error = Some(format!("설정을 마치지 못했습니다.\n{error}"));
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// The button under an error that setting Taskwarrior up would mend.
+    fn setup_offer(&self, cx: &Context<Self>) -> Option<Div> {
+        let setup = self.state.setup.clone()?;
+        let label = if setup.installs() {
+            "Taskwarrior 설치"
+        } else {
+            "Taskwarrior 설정"
+        };
+        let button = Button::new("setup")
+            .primary()
+            .small()
+            .label(label)
+            .on_click(cx.listener(move |this, _, _, cx| this.set_up(setup.clone(), cx)));
+        Some(
+            v_flex()
+                .items_start()
+                .gap_1()
+                .child(button)
+                .children(self.setup_error.clone()),
+        )
     }
 
     /// Searches for what the search box now holds, once the typing pauses.
@@ -706,7 +753,7 @@ impl Taskfactory {
 }
 
 /// Reads `taskfactory/config.toml` in the OS's configuration directory: `~/Library/Application
-/// Support` on macOS, `%APPDATA%` on Windows.
+/// Support` on macOS, `~/.config` on Linux, `%APPDATA%` on Windows.
 fn config() -> Config {
     Config {
         file: dirs::config_dir()
@@ -976,6 +1023,7 @@ impl Render for Taskfactory {
                         .map(|name| format!("Context: {name}")),
                 )
                 .children(error.clone())
+                .children(self.setup_offer(cx))
                 .children(weeks.map(|weeks| {
                     graphs::panel(
                         self.period,
@@ -1099,6 +1147,8 @@ fn main() {
                 .unwrap_or_default();
             let options = WindowOptions {
                 window_bounds: Some(window_bounds(layout.window, cx)),
+                // Ties the window to its desktop entry, and so its icon, on Linux.
+                app_id: Some("taskfactory".into()),
                 ..TitleBar::window_options()
             };
             gpui_kit::open_window(options, cx, |window, cx| {

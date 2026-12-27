@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=taskfactory
+Comment=View the tasks held in Taskwarrior
+# `install.sh` puts the full path here.
+Exec=taskfactory
+Icon=taskfactory
+Terminal=false
+Categories=Office;ProjectManagement;

@@ -1,6 +1,6 @@
 # Build the UI with GPUI
 
-The app must run on macOS and Windows and be written entirely in Rust, so we build it on GPUI, the framework behind Zed, with `gpui-kit` for components such as virtualised tables and text inputs. Both are young and their APIs still change, so we pin their versions.
+The app must run on macOS, Linux and Windows and be written entirely in Rust, so we build it on GPUI, the framework behind Zed, with `gpui-kit` for components such as virtualised tables and text inputs. Both are young and their APIs still change, so we pin their versions.
 
 ## Considered Options
 

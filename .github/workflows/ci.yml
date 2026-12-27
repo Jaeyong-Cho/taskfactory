@@ -41,7 +41,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-latest, windows-latest]
+        # The oldest Ubuntu the runners offer, for a binary that runs on older glibc.
+        os: [macos-latest, windows-latest, ubuntu-22.04]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
@@ -53,6 +54,11 @@ jobs:
           key: release-tests
       - if: runner.os == 'macOS'
         run: brew install task # the tests run the real `task`
+      - if: runner.os == 'Linux'
+        run: | # GPUI's libraries, and the `task` that the tests run
+          sudo apt-get update
+          sudo apt-get install -y libfontconfig-dev libfreetype-dev libxkbcommon-dev \
+            libxkbcommon-x11-dev libxcb1-dev taskwarrior
       # One compile: this also builds the app uploaded below. A separate
       # `cargo build` would compile GPUI again without the dev-dependency features.
       - run: cargo test --release --locked
@@ -69,6 +75,16 @@ jobs:
         with:
           name: taskfactory-macos
           path: target/taskfactory-macos-arm64.dmg
+          if-no-files-found: error
+      - if: runner.os == 'Linux'
+        run: |
+          tar -czf target/taskfactory-linux-x64.tar.gz \
+            -C "$PWD/target/release" taskfactory -C "$PWD/assets" taskfactory.desktop icon.svg
+      - if: runner.os == 'Linux'
+        uses: actions/upload-artifact@v7
+        with:
+          name: taskfactory-linux
+          path: target/taskfactory-linux-x64.tar.gz
           if-no-files-found: error
 
   publish:
