@@ -741,13 +741,7 @@ impl Render for Taskfactory {
             )
             .child(div().flex_1())
             // Not in the content, which would move down for the length of every refresh.
-            .children(loading.then(|| {
-                div()
-                    .pr_2()
-                    .text_sm()
-                    .text_color(cx.theme().muted_foreground)
-                    .child("불러오는 중…")
-            }))
+            .children(loading.then(|| div().pr_2().child(theme::loading_gear(cx))))
             // Off the detail panel, which would cut the focus ring.
             .child(div().mr_2().child(if searching {
                 div()
