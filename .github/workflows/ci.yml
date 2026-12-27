@@ -59,6 +59,14 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y libfontconfig-dev libfreetype-dev libxkbcommon-dev \
             libxkbcommon-x11-dev libxcb1-dev taskwarrior
+      - if: runner.os == 'Windows'
+        shell: bash
+        run: | # the program that the app carries
+          curl -fsSL -o "$RUNNER_TEMP/task.exe" \
+            https://github.com/Jaeyong-Cho/taskwarrior-powershell/releases/download/v0.1.0/task-windows-x64.exe
+          cd "$RUNNER_TEMP"
+          echo "2b762586713bc950063c78d27571317aed0ec2d02c5b63763a804f9110cee10c  task.exe" | sha256sum --check
+          echo "TASK_EXE=$RUNNER_TEMP\\task.exe" >>"$GITHUB_ENV"
       # One compile: this also builds the app uploaded below. A separate
       # `cargo build` would compile GPUI again without the dev-dependency features.
       - run: cargo test --release --locked

@@ -4,6 +4,7 @@
 mod attachment;
 mod detail;
 mod graphs;
+mod notice;
 mod sidebar;
 mod theme;
 
@@ -27,8 +28,8 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use taskfactory::filter::Filter;
 use taskfactory::layout::{Layout, WindowSize};
-use taskfactory::refresh::{self, Config, ErrorKind, PAGE_SIZE, State};
-use taskfactory::setup::Setup;
+use taskfactory::refresh::{self, Config, PAGE_SIZE, State};
+use taskfactory::setup::{Platform, Setup};
 use taskfactory::stats::Period;
 use taskfactory::trail::Trail;
 use taskfactory::update::{self, Version};
@@ -233,6 +234,8 @@ struct Taskfactory {
     page_error: Option<refresh::Error>,
     /// Why the terminal of the `Setup` did not open, or could not reach its host.
     setup_error: Option<String>,
+    /// The notice whose detail is shown.
+    explained: Option<notice::Kind>,
     /// Of the search on its way. Replacing it cancels the older one.
     search_load: Option<Task<()>>,
     /// Of the file to open on its way. Replacing it cancels the older one.
@@ -309,6 +312,7 @@ impl Taskfactory {
             page_load: None,
             page_error: None,
             setup_error: None,
+            explained: None,
             search_load: None,
             file_load: None,
             update: Update::None,
@@ -557,33 +561,11 @@ impl Taskfactory {
             };
             // Fails only once the window is gone.
             let _ = this.update(cx, |this, cx| {
-                this.setup_error = Some(format!("설정을 마치지 못했습니다.\n{error}"));
+                this.setup_error = Some(format!("설정을 마치지 못했습니다. {error}"));
                 cx.notify();
             });
         })
         .detach();
-    }
-
-    /// The button under an error that setting Taskwarrior up would mend.
-    fn setup_offer(&self, cx: &Context<Self>) -> Option<Div> {
-        let setup = self.state.setup.clone()?;
-        let label = if setup.installs() {
-            "Taskwarrior 설치"
-        } else {
-            "Taskwarrior 설정"
-        };
-        let button = Button::new("setup")
-            .primary()
-            .small()
-            .label(label)
-            .on_click(cx.listener(move |this, _, _, cx| this.set_up(setup.clone(), cx)));
-        Some(
-            v_flex()
-                .items_start()
-                .gap_1()
-                .child(button)
-                .children(self.setup_error.clone()),
-        )
     }
 
     /// Searches for what the search box now holds, once the typing pauses.
@@ -873,8 +855,13 @@ fn config() -> Config {
             .join("taskfactory")
             .join("config.toml"),
         machine: None,
-        // Windows has no native `task`.
-        local_task: (!cfg!(windows)).then(|| "task".into()),
+        local_task: match Platform::current() {
+            Platform::Windows => dirs::data_local_dir()
+                .unwrap_or_else(std::env::temp_dir)
+                .join("taskfactory")
+                .join("task.exe"),
+            Platform::MacOs | Platform::Linux => "task".into(),
+        },
         home: dirs::home_dir(),
         ssh: "ssh".into(),
         copies: dirs::cache_dir()
@@ -924,18 +911,6 @@ impl Render for Taskfactory {
         // Also before anything is read, to get away from a machine that cannot be.
         let has_side = self.state.refreshed_at.is_some() || self.can_switch();
         let side_shown = has_side && self.side_open;
-        let error = self.state.error.as_ref().or(self.page_error.as_ref());
-        let error = error.map(|error| {
-            // Setup instructions, with nothing read yet to date.
-            if error.kind == ErrorKind::NotConfigured {
-                return error.to_string();
-            }
-            let read_at = self.state.refreshed_at.map_or_else(
-                || "없음".into(),
-                |at| at.format("%Y-%m-%d %H:%M:%S").to_string(),
-            );
-            format!("{error}\n마지막 갱신: {read_at}")
-        });
         let summaries = &self.state.summaries;
         let completed = summaries.iter().filter(|t| t.completed()).count();
         // Takes the table's place, saying why it is empty.
@@ -1143,14 +1118,8 @@ impl Render for Taskfactory {
                         .as_ref()
                         .map(|name| format!("Context: {name}")),
                 )
-                .children(error.clone())
-                .children(self.setup_offer(cx))
-                .children(match &self.update {
-                    Update::Available(_, Some(error)) => {
-                        Some(format!("업데이트를 설치하지 못했습니다.\n{error}"))
-                    }
-                    _ => None,
-                })
+                .children((!full).then(|| self.error_notice(cx)).flatten())
+                .children(self.update_notice(cx))
                 .children(weeks.map(|weeks| {
                     graphs::panel(
                         self.period,
@@ -1179,7 +1148,7 @@ impl Render for Taskfactory {
             let frame = if full {
                 detail::Frame::Full {
                     loading: (!side_shown).then_some(loading),
-                    error,
+                    notice: self.error_notice(cx),
                 }
             } else {
                 let width = self.layout.detail_width;

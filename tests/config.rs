@@ -4,11 +4,10 @@ use std::fs;
 use std::time::Duration;
 
 use taskfactory::refresh::{Config, Error, ErrorKind, State, refresh};
-use taskfactory::setup::Setup;
 use tempfile::TempDir;
 
-/// A configuration on a computer with no `task` of its own, as on Windows. Neither program
-/// it could run exists, so the error says which one the file led to.
+/// Neither program that the configuration could run exists, so the error says which one the file
+/// led to. On Windows the `task` that the app carries takes the place of the local one.
 fn config(dir: &TempDir, text: Option<&str>) -> Config {
     let file = dir.path().join("config.toml");
     if let Some(text) = text {
@@ -17,7 +16,7 @@ fn config(dir: &TempDir, text: Option<&str>) -> Config {
     Config {
         file,
         machine: None,
-        local_task: None,
+        local_task: dir.path().join("carried").join("task.exe"),
         home: None,
         ssh: dir.path().join("no-ssh"),
         copies: dir.path().join("copies"),
@@ -29,37 +28,50 @@ fn error(config: &Config) -> Error {
     refresh(State::default(), config).error.expect("an error")
 }
 
+/// The first start on a Windows computer that has nothing set up.
+#[cfg(windows)]
 #[test]
-fn without_a_file_or_a_local_task_says_where_to_write_one_and_how() {
+fn reads_this_computer_with_the_carried_task_and_puts_it_back_when_it_is_gone() {
     let dir = tempfile::tempdir().unwrap();
-    let mut config = config(&dir, None);
+    let config = config(&dir, None);
 
-    let guide = error(&config);
-
-    assert_eq!(guide.kind, ErrorKind::NotConfigured);
-    let message = guide.to_string();
-    let path = config.file.display().to_string();
-    assert!(message.contains(&path), "{message}");
-    // The example it gives is a file the app accepts.
-    let (_, example) = message.split_once("예:\n").expect("an example");
-    fs::write(&config.file, example).unwrap();
     let state = refresh(State::default(), &config);
-    assert_eq!(state.error.unwrap().kind, ErrorKind::SshNotFound);
-    assert_eq!(state.machines, ["my-server", "빌드 서버"]);
-    // Without a host there is still nothing to read.
-    fs::write(&config.file, "task = '/usr/bin/task'\n").unwrap();
-    config.local_task = None;
-    assert_eq!(error(&config).kind, ErrorKind::NotConfigured);
+    assert_eq!(state.error, None);
+    assert_eq!(state.machines, ["이 컴퓨터"]);
+
+    fs::write(&config.local_task, "not a program").unwrap();
+    assert_eq!(refresh(state.clone(), &config).error, None);
+    fs::remove_file(&config.local_task).unwrap();
+    assert_eq!(refresh(state, &config).error, None);
 }
 
+#[cfg(windows)]
+#[test]
+fn says_that_the_carried_task_cannot_be_put_in_place() {
+    let dir = tempfile::tempdir().unwrap();
+    let config = config(&dir, None);
+    // A file where its directory should be.
+    fs::write(dir.path().join("carried"), "").unwrap();
+
+    let state = refresh(State::default(), &config);
+
+    assert_eq!(state.error.unwrap().kind, ErrorKind::Unpack);
+    // There is nothing to install.
+    assert_eq!(state.setup, None);
+}
+
+/// Not on Windows, where the app carries it.
+#[cfg(unix)]
 #[test]
 fn offers_to_install_a_missing_task_only_where_no_path_is_configured() {
     let dir = tempfile::tempdir().unwrap();
-    let mut config = config(&dir, None);
-    config.local_task = Some("no-task".into());
+    let config = config(&dir, None);
 
     let state = refresh(State::default(), &config);
-    assert_eq!(state.setup, Some(Setup::new(None, true)));
+    assert_eq!(
+        state.setup,
+        Some(taskfactory::setup::Setup::new(None, true))
+    );
 
     // Installing does not mend a wrong path.
     fs::write(&config.file, "task = '/nowhere/task'\n").unwrap();
@@ -89,8 +101,7 @@ fn the_example_of_the_readme_is_a_file_the_app_accepts() {
 #[test]
 fn a_task_path_without_a_host_is_the_local_task() {
     let dir = tempfile::tempdir().unwrap();
-    let mut config = config(&dir, Some("task = '/nowhere/my-task'\n"));
-    config.local_task = Some("task".into());
+    let config = config(&dir, Some("task = '/nowhere/my-task'\n"));
 
     let error = error(&config);
 
@@ -130,8 +141,7 @@ fn says_what_is_wrong_in_the_file_and_where() {
 #[test]
 fn a_file_that_cannot_be_read_is_not_taken_for_a_missing_one() {
     let dir = tempfile::tempdir().unwrap();
-    let mut config = config(&dir, None);
-    config.local_task = Some("task".into());
+    let config = config(&dir, None);
     // As Windows PowerShell 5 writes it with `>`.
     fs::write(&config.file, b"\xff\xfeh\0o\0s\0t\0").unwrap();
 
@@ -153,14 +163,8 @@ fn reads_a_file_that_starts_with_a_byte_order_mark() {
 fn lists_the_machines_in_order_named_by_their_host_unless_named() {
     let dir = tempfile::tempdir().unwrap();
     let text = "[[machine]]\nhost = 'b'\n[[machine]]\nname = '빌드 서버'\nhost = 'a'\n";
-    let mut config = config(&dir, Some(text));
+    let config = config(&dir, Some(text));
 
-    // Without a local `task`, the file's machines are all there is.
-    let state = refresh(State::default(), &config);
-    assert_eq!(state.error.unwrap().kind, ErrorKind::SshNotFound);
-    assert_eq!(state.machines, ["b", "빌드 서버"]);
-
-    config.local_task = Some("task".into());
     let state = refresh(State::default(), &config);
     assert_eq!(state.machines, ["이 컴퓨터", "b", "빌드 서버"]);
 }
@@ -195,7 +199,6 @@ fn machines(config: &Config) -> Vec<String> {
 fn lists_the_hosts_of_the_ssh_configuration_without_a_file() {
     let dir = tempfile::tempdir().unwrap();
     let mut config = config(&dir, None);
-    config.local_task = Some("task".into());
     let text = "# Host no\n\
         Host b a # comment\r\n  HostName 10.0.0.1\n  User me\n\
         host=\"c\"\n\
@@ -206,17 +209,12 @@ fn lists_the_hosts_of_the_ssh_configuration_without_a_file() {
     ssh_config(&dir, &mut config, "config", text);
 
     assert_eq!(machines(&config), ["이 컴퓨터", "b", "a", "c"]);
-
-    // On a computer with no `task`, the first host is what there is to read.
-    config.local_task = None;
-    assert_eq!(error(&config).kind, ErrorKind::SshNotFound);
 }
 
 #[test]
 fn follows_the_includes_of_the_ssh_configuration() {
     let dir = tempfile::tempdir().unwrap();
     let mut config = config(&dir, None);
-    config.local_task = Some("task".into());
     let text = "Include conf.d/* ~/.ssh/more missing\nHost last\n";
     ssh_config(&dir, &mut config, "config", text);
     ssh_config(&dir, &mut config, "conf.d/1", "Host one\n");

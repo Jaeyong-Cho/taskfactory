@@ -70,17 +70,6 @@ const REVISION_REPORT: [&str; 8] = [
     "limit:0",
 ];
 
-/// What to write in the configuration file, shown when there is none to fall back on.
-const EXAMPLE: &str = r#"
-예:
-host = "my-server"       # `~/.ssh/config`의 호스트 별칭 또는 user@주소
-task = "/usr/bin/task"   # 원격의 `task` 경로. 생략하면 `task`
-
-[[machine]]              # 머신을 더 두려면 하나씩 추가
-name = "빌드 서버"       # 생략하면 host
-host = "user@build"
-task = "~/bin/task"      # 생략하면 `task`"#;
-
 /// Where to learn which Source to read. The file is read anew at every refresh.
 #[derive(Clone, PartialEq, Eq, Hash)]
 pub struct Config {
@@ -88,9 +77,9 @@ pub struct Config {
     pub file: PathBuf,
     /// The name of the machine attached to. `None` for the first one listed.
     pub machine: Option<String>,
-    /// The `task` to run on this computer when the file names no host. `None` where there is
-    /// none to run.
-    pub local_task: Option<PathBuf>,
+    /// The `task` to run on this computer when the file names no host. On Windows, where the app
+    /// puts the one that it carries.
+    pub local_task: PathBuf,
     /// What `~/` in the local `task` path stands for, and where `.ssh/config` is.
     pub home: Option<PathBuf>,
     /// The `ssh` program.
@@ -169,7 +158,7 @@ impl Ssh {
 }
 
 /// The machines by name: this computer or the top-level `host`, the others that the file lists,
-/// then the hosts of `~/.ssh/config` that it does not. Empty when there is nothing to read.
+/// then the hosts of `~/.ssh/config` that it does not.
 fn machines(config: &Config) -> Result<Vec<(String, Source)>, Error> {
     let path = config.file.display().to_string();
     let bad = |said: &dyn fmt::Display| Error::new(ErrorKind::BadConfig, &path, said);
@@ -201,20 +190,19 @@ fn machines(config: &Config) -> Result<Vec<(String, Source)>, Error> {
         }),
         timeout: config.timeout,
     };
-    let first = match (host, &config.local_task) {
-        (Some(host), _) => Some((host.clone(), remote(host, task))),
-        (None, Some(local)) => {
+    let first = match host {
+        Some(host) => (host.clone(), remote(host, task)),
+        None => {
             let source = Source {
                 configured: task.is_some(),
-                task: task.map_or_else(|| local.clone(), |task| config.expand(&task)),
+                task: task.map_or_else(|| config.local_task.clone(), |task| config.expand(&task)),
                 ssh: None,
                 timeout: config.timeout,
             };
-            Some(("이 컴퓨터".to_owned(), source))
+            ("이 컴퓨터".to_owned(), source)
         }
-        (None, None) => None,
     };
-    let mut machines: Vec<(String, Source)> = first.into_iter().collect();
+    let mut machines = vec![first];
     for MachineSettings { name, host, task } in machine {
         filled("name", name.as_deref())?;
         filled("host", Some(&host))?;
@@ -243,10 +231,6 @@ impl Source {
     }
 
     fn attached(machines: Vec<(String, Self)>, config: &Config) -> Result<Self, Error> {
-        let path = config.file.display().to_string();
-        if machines.is_empty() {
-            return Err(Error::new(ErrorKind::NotConfigured, &path, &EXAMPLE));
-        }
         let wanted = config.machine.as_ref();
         machines
             .into_iter()
@@ -254,8 +238,27 @@ impl Source {
             .map(|(_, source)| source)
             .ok_or_else(|| {
                 let said = format!("머신 `{}`이 없습니다.", wanted.map_or("", String::as_str));
-                Error::new(ErrorKind::BadConfig, &path, &said)
+                Error::new(
+                    ErrorKind::BadConfig,
+                    &config.file.display().to_string(),
+                    &said,
+                )
             })
+    }
+
+    /// Whether its `task` is the one that the app carries.
+    fn carried(&self) -> bool {
+        cfg!(windows) && self.ssh.is_none() && !self.configured
+    }
+
+    /// Puts the carried `task` in place, also after something has removed it.
+    fn prepare(&self) -> Result<(), Error> {
+        #[cfg(windows)]
+        if self.carried() {
+            crate::task_exe::unpack(&self.task)
+                .map_err(|error| Error::new(ErrorKind::Unpack, &self.program(), &error))?;
+        }
+        Ok(())
     }
 
     fn command(&self, args: &[&str]) -> Command {
@@ -309,7 +312,7 @@ impl Source {
             ErrorKind::TaskNotFound | ErrorKind::RemoteTaskNotFound | ErrorKind::NoTaskrc
         );
         // Installing does not mend a wrong `task` path.
-        (missing && !self.configured).then(|| {
+        (missing && !self.configured && !self.carried()).then(|| {
             let host = self.ssh.as_ref().map(|ssh| ssh.host.clone());
             Setup::new(host, kind != ErrorKind::NoTaskrc)
         })
@@ -354,6 +357,8 @@ pub struct Error {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ErrorKind {
     TaskNotFound,
+    /// The `task.exe` that the app carries cannot be put in place.
+    Unpack,
     NoTaskrc,
     BadOutput,
     SshNotFound,
@@ -362,8 +367,6 @@ pub enum ErrorKind {
     HostKey,
     RemoteTaskNotFound,
     Timeout,
-    /// There is no configuration file and no `task` on this computer.
-    NotConfigured,
     BadConfig,
     /// A file that a Task names cannot be read.
     File,
@@ -376,38 +379,75 @@ impl Error {
         let detail = format!("{subject}: {said}");
         Self { kind, detail }
     }
+
+    /// What went wrong, and what the user can do about it.
+    pub fn explained(&self) -> (&'static str, &'static str) {
+        match self.kind {
+            ErrorKind::TaskNotFound => (
+                "Taskwarrior를 찾을 수 없습니다.",
+                "Taskwarrior를 설치하거나 설정 파일의 task 경로를 확인하세요.",
+            ),
+            ErrorKind::Unpack => (
+                "앱에 들어 있는 task.exe를 준비하지 못했습니다.",
+                "디스크 공간을 확인하고, 백신 프로그램이 task.exe를 막았는지 확인하세요.",
+            ),
+            ErrorKind::NoTaskrc => (
+                "Taskwarrior의 설정 파일(.taskrc)이 없습니다.",
+                "터미널에서 task를 한 번 실행하면 만들 수 있습니다.",
+            ),
+            ErrorKind::BadOutput => (
+                "Taskwarrior의 응답을 읽을 수 없습니다.",
+                "Taskwarrior를 최신 버전으로 업데이트한 뒤 다시 시도하세요.",
+            ),
+            ErrorKind::SshNotFound => (
+                "ssh 프로그램을 찾을 수 없습니다.",
+                "OpenSSH를 설치한 뒤 다시 시도하세요.",
+            ),
+            ErrorKind::Connection => (
+                "SSH 접속에 실패했습니다.",
+                "네트워크 연결과 호스트 이름을 확인하세요.",
+            ),
+            ErrorKind::Authentication => (
+                "SSH 인증에 실패했습니다.",
+                "비밀번호를 묻지 않는 키 접속이 필요합니다.",
+            ),
+            ErrorKind::HostKey => (
+                "SSH 호스트 키를 확인할 수 없습니다.",
+                "터미널에서 ssh로 한 번 접속해 호스트 키를 등록하세요.",
+            ),
+            ErrorKind::RemoteTaskNotFound => (
+                "원격 컴퓨터에서 Taskwarrior를 찾을 수 없습니다.",
+                "Taskwarrior를 설치하거나 설정 파일의 task에 전체 경로를 적으세요.",
+            ),
+            ErrorKind::Timeout => (
+                "제한 시간 안에 응답이 없습니다.",
+                "컴퓨터와 네트워크 상태를 확인한 뒤 다시 시도하세요.",
+            ),
+            ErrorKind::BadConfig => (
+                "설정 파일이 잘못되었습니다.",
+                "자세히를 눌러 잘못된 곳을 확인하고 파일을 고치세요.",
+            ),
+            ErrorKind::File => (
+                "파일을 읽을 수 없습니다.",
+                "파일이 있는지, 읽을 권한이 있는지 확인하세요.",
+            ),
+            ErrorKind::Other => (
+                "Taskwarrior 실행에 실패했습니다.",
+                "자세히를 눌러 Taskwarrior가 알린 내용을 확인하세요.",
+            ),
+        }
+    }
+
+    /// The program that was run or the file that was read, and what was said about it.
+    pub fn detail(&self) -> &str {
+        &self.detail
+    }
 }
 
 impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
-        let summary = match self.kind {
-            ErrorKind::TaskNotFound => {
-                "`task` 프로그램을 찾을 수 없습니다. Taskwarrior를 설치하거나 설정 파일의 `task` 경로를 확인하세요."
-            }
-            ErrorKind::NoTaskrc => {
-                "`.taskrc` 파일이 없습니다. 터미널에서 `task`를 한 번 실행하면 만들 수 있습니다."
-            }
-            ErrorKind::BadOutput => "`task`의 출력을 읽을 수 없습니다.",
-            ErrorKind::SshNotFound => "`ssh` 프로그램을 찾을 수 없습니다. OpenSSH를 설치하세요.",
-            ErrorKind::Connection => "SSH 접속에 실패했습니다.",
-            ErrorKind::Authentication => {
-                "SSH 인증에 실패했습니다. 비밀번호를 묻지 않는 키 접속이 필요합니다."
-            }
-            ErrorKind::HostKey => {
-                "SSH 호스트 키를 확인할 수 없습니다. 터미널에서 `ssh`로 한 번 접속해 등록하세요."
-            }
-            ErrorKind::RemoteTaskNotFound => {
-                "원격에서 `task`를 찾을 수 없습니다. Taskwarrior를 설치하거나 설정 파일의 `task`에 전체 경로를 적으세요."
-            }
-            ErrorKind::Timeout => "제한 시간 안에 응답이 없습니다.",
-            ErrorKind::NotConfigured => {
-                "SSH 호스트가 설정되지 않았습니다. 아래 설정 파일을 만든 뒤 갱신하세요(Ctrl+R)."
-            }
-            ErrorKind::BadConfig => "설정 파일이 잘못되었습니다.",
-            ErrorKind::File => "파일을 읽을 수 없습니다.",
-            ErrorKind::Other => "`task` 실행에 실패했습니다.",
-        };
-        write!(f, "{summary}\n{}", self.detail)
+        let (problem, remedy) = self.explained();
+        write!(f, "{problem} {remedy}\n{}", self.detail)
     }
 }
 
@@ -573,8 +613,12 @@ pub fn refresh(mut previous: State, config: &Config) -> State {
         Source::attached(machines, config)
     });
     let mut setup = None;
-    let read = source
-        .and_then(|source| read(&source).inspect_err(|error| setup = source.setup(error.kind)));
+    let read = source.and_then(|source| {
+        source
+            .prepare()
+            .and_then(|()| read(&source))
+            .inspect_err(|error| setup = source.setup(error.kind))
+    });
     match read {
         Ok(state) => State {
             machines: previous.machines,
