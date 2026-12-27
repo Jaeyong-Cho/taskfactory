@@ -447,7 +447,7 @@ impl Taskfactory {
                     })
             }
         };
-        Some(div().mr_2().child(button))
+        Some(div().mr_2().occlude().child(button))
     }
 
     fn save_layout(&self) {
@@ -947,12 +947,15 @@ impl Render for Taskfactory {
         // Also the window's title bar. The detail panel, when shown, ends the window and holds
         // the Windows buttons, and the side panel, when shown, holds the traffic lights
         // and the app icon. A full detail panel takes this bar's place.
+        // What can be clicked here occludes the bar: Windows takes a press on the bar itself for
+        // the start of a window move, and the click gets lost.
         let toolbar = TitleBar::new()
             .window_controls(detailed.is_none())
             .when(side_shown, |bar| bar.pl_2())
             .when(!side_shown, |bar| bar.child(theme::app_icon(loading, cx)))
             .child(
                 Button::new("side-panel")
+                    .occlude()
                     .ghost()
                     .small()
                     .icon(if side_shown {
@@ -973,6 +976,7 @@ impl Render for Taskfactory {
             )
             .child(
                 Button::new("completed")
+                    .occlude()
                     .ghost()
                     .small()
                     // Shows what the table does now; the tooltip says what a click does.
@@ -994,6 +998,7 @@ impl Render for Taskfactory {
             )
             .child(
                 Button::new("stats")
+                    .occlude()
                     .ghost()
                     .small()
                     .icon(IconName::ChartPie)
@@ -1010,6 +1015,7 @@ impl Render for Taskfactory {
             )
             .child(
                 Button::new("refresh")
+                    .occlude()
                     .ghost()
                     .small()
                     .icon(IconName::RefreshCw)
@@ -1019,7 +1025,7 @@ impl Render for Taskfactory {
             .child(div().flex_1())
             .children(self.update_button(cx))
             // Off the detail panel, which would cut the focus ring.
-            .child(div().mr_2().child(if searching {
+            .child(div().mr_2().occlude().child(if searching {
                 div()
                     .id("search-box")
                     .child(
@@ -1057,7 +1063,7 @@ impl Render for Taskfactory {
                     .into_any_element()
             }))
             .child(
-                div().mr_2().child(
+                div().mr_2().occlude().child(
                     Button::new("detail-panel")
                         .ghost()
                         .small()

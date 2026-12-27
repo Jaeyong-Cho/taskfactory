@@ -100,6 +100,8 @@ pub fn panel(
     };
     let full = width.is_none();
     let resize = Button::new("detail-full")
+        // As in the toolbar, for clicks to arrive on Windows.
+        .occlude()
         .ghost()
         .small()
         .mr_2()
