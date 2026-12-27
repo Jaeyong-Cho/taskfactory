@@ -1,6 +1,6 @@
 //! The panel that shows everything about the selected Task.
 
-use crate::theme::TagBadge;
+use crate::theme::{self, TagBadge};
 use crate::{Back, Taskfactory, attachment, sidebar};
 use chrono::{DateTime, Local};
 use gpui_kit::assets::IconName;
@@ -25,6 +25,26 @@ const MIN_WIDTH: f32 = 280.;
 const MAX_WIDTH: f32 = 800.;
 pub const DEFAULT_WIDTH: f32 = 480.;
 
+/// Whether the panel shows, and how much of the window it takes.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum View {
+    Closed,
+    Beside,
+    Full,
+}
+
+/// Where `panel` is drawn.
+pub enum Frame {
+    /// At the window's end, this wide.
+    Beside(Pixels),
+    /// In the place of the table, saying what the toolbar and the table would.
+    Full {
+        /// `None` while the side panel shows it.
+        loading: Option<bool>,
+        error: Option<String>,
+    },
+}
+
 /// The panel's width with its edge dragged to `x`, the panel ending at `window` width.
 pub fn dragged_width(x: Pixels, window: Pixels) -> Pixels {
     clamped_width(window - x)
@@ -39,8 +59,7 @@ pub fn panel(
     task: &Task,
     summaries: &[Summary],
     previous: Option<&str>,
-    width: Pixels,
-    now: DateTime<Local>,
+    frame: Frame,
     config: &Config,
     cx: &Context<Taskfactory>,
 ) -> impl IntoElement {
@@ -55,7 +74,7 @@ pub fn panel(
                 .font_semibold()
                 .child(task.description.clone()),
         )
-        .child(attributes(task, now, cx))
+        .child(attributes(task, Local::now(), cx))
         .children((!task.dependencies.is_empty()).then(|| {
             section("의존하는 Task", cx).children(
                 task.dependencies
@@ -72,30 +91,67 @@ pub fn panel(
                     .map(|(index, item)| annotation(uuid, index, item, config, cx)),
             )
         }));
+    let (width, icon, error) = match frame {
+        Frame::Beside(width) => (Some(width), None, None),
+        Frame::Full { loading, error } => {
+            let icon = loading.map(|loading| theme::app_icon(loading, cx));
+            (None, icon, error)
+        }
+    };
+    let full = width.is_none();
+    let resize = Button::new("detail-full")
+        .ghost()
+        .small()
+        .mr_2()
+        .icon(if full {
+            IconName::Minimize2
+        } else {
+            IconName::Maximize2
+        })
+        .tooltip(if full {
+            "상세 패널 원래 크기로"
+        } else {
+            "상세 패널 전체로 펼치기"
+        })
+        .on_click(cx.listener(|this, _, _, cx| {
+            this.detail = if this.detail == View::Full {
+                View::Beside
+            } else {
+                View::Full
+            };
+            cx.notify();
+        }));
+    // Its own title bar, the panel ending the window.
+    let title_bar = TitleBar::new()
+        .children(icon)
+        .child(div().flex_1())
+        .child(resize);
     v_flex()
         .relative()
-        .w(width)
-        .flex_shrink_0()
         .h_full()
-        .border_l_1()
-        .border_color(cx.theme().border)
-        // The window's right edge, where the toolbar's own buttons would sit mid-window.
-        .when(!cfg!(target_os = "macos"), |panel| {
-            panel.child(TitleBar::new())
+        .map(|panel| match width {
+            Some(width) => panel
+                .w(width)
+                .flex_shrink_0()
+                .border_l_1()
+                .border_color(cx.theme().border),
+            None => panel.flex_1().min_w_0(),
         })
+        .child(title_bar)
+        .children(error.map(|error| div().px_3().pt_2().text_sm().child(error)))
         .child(
             div()
                 .flex_1()
                 .min_h_0()
                 .child(content.overflow_y_scrollbar().id(id)),
         )
-        .child(
+        .children(width.map(|_| {
             resize_handle("detail-edge", Axis::Horizontal)
                 .inside(HandleEdge::Leading)
                 .on_drag(sidebar::ResizeDrag::Detail, |drag, _, _, cx| {
                     cx.new(|_| drag.clone())
-                }),
-        )
+                })
+        }))
 }
 
 /// A part of the panel under its own heading.
