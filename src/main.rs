@@ -182,7 +182,7 @@ struct Taskfactory {
     unfolded: HashSet<String>,
     side_open: bool,
     /// Selecting a Task opens the detail panel. It shows only while the table has that Task.
-    detail_open: bool,
+    detail: detail::View,
     /// The widths of the panels whose edge the user has dragged, now or in an earlier run.
     layout: Layout,
     /// Whether an edge was dragged in this run, so that `layout` is to be saved.
@@ -224,7 +224,10 @@ impl Taskfactory {
             TableEvent::ColumnWidthsChanged(widths) => {
                 table.update(cx, |table, _| table.delegate_mut().widths = widths.clone());
             }
-            TableEvent::SelectRow(_) => this.detail_open = true,
+            // An open panel stays as it is, such as full when a dependency is followed.
+            TableEvent::SelectRow(_) if this.detail == detail::View::Closed => {
+                this.detail = detail::View::Beside
+            }
             _ => {}
         })
         .detach();
@@ -263,7 +266,7 @@ impl Taskfactory {
             tags: Vec::new(),
             unfolded: HashSet::from(["machines".to_owned()]),
             side_open: true,
-            detail_open: false,
+            detail: detail::View::Closed,
             layout,
             resized: false,
             table,
@@ -617,7 +620,9 @@ impl Taskfactory {
         self.fill_table(tasks, cx);
         let turned = mem::take(&mut self.turned);
         if let Some(uuid) = self.selecting.take() {
-            self.select(&uuid, cx);
+            if !self.select(&uuid, cx) {
+                self.detail = detail::View::Closed;
+            }
         } else if turned {
             self.table
                 .update(cx, |table, cx| table.scroll_to_row(0, cx));
@@ -630,8 +635,9 @@ impl Taskfactory {
             table.refresh(cx);
         });
         // The table selects the Task again once it is back, which is not to open the panel.
-        if self.table.read(cx).selected_row().is_none() {
-            self.detail_open = false;
+        // A Task yet to be selected, such as a followed dependency, leaves the panel as it is.
+        if self.table.read(cx).selected_row().is_none() && self.selecting.is_none() {
+            self.detail = detail::View::Closed;
         }
     }
 
@@ -703,7 +709,9 @@ impl Render for Taskfactory {
         // Not by the table's Tasks, which are still on their way at first.
         let empty = self.rows.is_empty();
         let selected = table.selected_row().and_then(|row| tasks.get(row));
-        let detailed = selected.filter(|_| self.detail_open);
+        let detailed = selected.filter(|_| self.detail != detail::View::Closed);
+        // The detail panel alone fills the window.
+        let full = detailed.is_some() && self.detail == detail::View::Full;
         // Stays when the `Filter` leaves no rows, being the way back.
         // Also before anything is read, to get away from a machine that cannot be.
         let has_side = self.state.refreshed_at.is_some() || self.can_switch();
@@ -754,7 +762,8 @@ impl Render for Taskfactory {
             || self.search_load.is_some()
             || self.file_load.is_some();
         // Also the window's title bar. The detail panel, when shown, ends the window and holds
-        // the Windows buttons, and the side panel, when shown, holds the traffic lights.
+        // the Windows buttons, and the side panel, when shown, holds the traffic lights. A full
+        // detail panel takes this bar's place.
         let toolbar = TitleBar::new()
             .window_controls(detailed.is_none())
             .when(side_shown, |bar| bar.pl_2())
@@ -873,7 +882,11 @@ impl Render for Taskfactory {
                             "상세 패널 펼치기"
                         })
                         .on_click(cx.listener(|this, _, _, cx| {
-                            this.detail_open = !this.detail_open;
+                            this.detail = if this.detail == detail::View::Closed {
+                                detail::View::Beside
+                            } else {
+                                detail::View::Closed
+                            };
                             cx.notify();
                         })),
                 ),
@@ -903,7 +916,7 @@ impl Render for Taskfactory {
                         .as_ref()
                         .map(|name| format!("Context: {name}")),
                 )
-                .children(error)
+                .children(error.clone())
                 .children(weeks.map(|weeks| graphs::panel(self.period, &weeks, picker, cx)))
                 .children(placeholder)
                 .when(!empty, |view| {
@@ -920,17 +933,13 @@ impl Render for Taskfactory {
         );
         // Spans the window's height like the side panel.
         let detail = detailed.map(|task| {
-            detail::panel(
-                task,
-                summaries,
-                self.previous(cx),
-                self.layout
-                    .detail_width
-                    .map_or(px(detail::DEFAULT_WIDTH), px),
-                Local::now(),
-                &self.config,
-                cx,
-            )
+            let frame = if full {
+                detail::Frame::Full { loading, error }
+            } else {
+                let width = self.layout.detail_width;
+                detail::Frame::Beside(width.map_or(px(detail::DEFAULT_WIDTH), px))
+            };
+            detail::panel(task, summaries, self.previous(cx), frame, &self.config, cx)
         });
         let side = side_shown.then(|| {
             let hidden = if self.filter.hide_completed {
@@ -969,8 +978,7 @@ impl Render for Taskfactory {
                 MouseButton::Navigate(NavigationDirection::Back),
                 cx.listener(|this, _, window, cx| this.back(window, cx)),
             )
-            .children(side)
-            .child(main)
+            .when(!full, |root| root.children(side).child(main))
             .children(detail)
     }
 }
