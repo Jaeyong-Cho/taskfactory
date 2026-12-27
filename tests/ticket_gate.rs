@@ -150,6 +150,49 @@ fn finish_takes_other_work_without_a_file_but_not_without_an_outcome() {
 }
 
 #[test]
+fn the_hook_refuses_the_target_directory_of_another_checkout() {
+    let (repo, _) = Repo::new();
+    let root = repo.0.path().canonicalize().unwrap();
+    let root = root.display();
+
+    for command in [
+        format!("CARGO_TARGET_DIR={root}/target cargo test --release"),
+        format!("export CARGO_TARGET_DIR=\"{root}/target\"; cargo build"),
+        format!("cargo build --target-dir {root}/.claude/worktrees/a/target"),
+        "CARGO_TARGET_DIR=../../../target cargo test".to_owned(),
+    ] {
+        assert!(!repo.allows(&command), "{command}");
+    }
+    for command in [
+        "CARGO_TARGET_DIR=/tmp/a/target cargo test".to_owned(),
+        format!("ls {root}/target"),
+    ] {
+        assert!(repo.allows(&command), "{command}");
+    }
+}
+
+/// The hook clones files, which only APFS can.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_new_worktree_has_the_compiled_dependencies_but_not_the_app() {
+    let (repo, id) = Repo::new();
+    repo.commit("a", &id);
+    for name in ["gpui", "taskfactory"] {
+        let built = repo.0.path().join("target/release/build").join(name);
+        fs::create_dir_all(&built).unwrap();
+        fs::write(built.join("lib"), name).unwrap();
+    }
+    let hooks = concat!("core.hooksPath=", env!("CARGO_MANIFEST_DIR"), "/.githooks");
+
+    let output = repo.run("git", &["-c", hooks, "worktree", "add", "w"], "");
+
+    assert!(output.status.success(), "{output:?}");
+    let built = repo.0.path().join("w/target/release/build");
+    assert_eq!(fs::read_to_string(built.join("gpui/lib")).unwrap(), "gpui");
+    assert!(!built.join("taskfactory").exists());
+}
+
+#[test]
 fn the_hook_refuses_only_task_done_on_a_ticket_of_this_repo() {
     let (repo, id) = Repo::new();
     let other = repo.add("advisor.b");

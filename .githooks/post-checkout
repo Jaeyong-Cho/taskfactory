@@ -1,0 +1,11 @@
+#!/bin/bash
+# Gives a new worktree a copy of the main checkout's compiled dependencies, so that its first
+# build compiles only this package. A copy, since cargo tells the worktrees' packages apart in
+# no shared directory: it would hand one worktree the binary of another.
+main=$(dirname "$(git rev-parse --path-format=absolute --git-common-dir)")
+built=$main/target/release/build
+[[ $1 =~ ^0+$ && $PWD != "$main" && ! -e target && -d $built ]] || exit 0
+mkdir -p target/release
+# `-c` clones on APFS, which takes seconds and no space. Elsewhere it fails, and cargo compiles.
+/bin/cp -cRp "$built" target/release/ 2>/dev/null || rm -rf target
+rm -rf target/release/build/taskfactory
