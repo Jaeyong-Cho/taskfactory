@@ -178,6 +178,9 @@ struct Taskfactory {
     tags: Vec<(String, usize)>,
     /// The unfolded folders of the side panel, by key. All but the machines start folded.
     unfolded: HashSet<String>,
+    side_open: bool,
+    /// Selecting a Task opens the detail panel. It shows only while the table has that Task.
+    detail_open: bool,
     /// Of the side panel, until the user drags its edge.
     side_width: Pixels,
     /// Of the detail panel, until the user drags its edge.
@@ -214,11 +217,13 @@ impl Taskfactory {
         table.focus_handle(cx).focus(window, cx);
         // Redraws the detail panel when the selection moves.
         cx.observe(&table, |_, _, cx| cx.notify()).detach();
-        // A refresh asks for the columns again, so their widths are kept here.
-        cx.subscribe(&table, |_, table, event, cx| {
-            if let TableEvent::ColumnWidthsChanged(widths) = event {
+        cx.subscribe(&table, |this, table, event, cx| match event {
+            // A refresh asks for the columns again, so their widths are kept here.
+            TableEvent::ColumnWidthsChanged(widths) => {
                 table.update(cx, |table, _| table.delegate_mut().widths = widths.clone());
             }
+            TableEvent::SelectRow(_) => this.detail_open = true,
+            _ => {}
         })
         .detach();
         let search = cx.new(|cx| InputState::new(window, cx));
@@ -245,6 +250,8 @@ impl Taskfactory {
             projects: Vec::new(),
             tags: Vec::new(),
             unfolded: HashSet::from(["machines".to_owned()]),
+            side_open: true,
+            detail_open: false,
             side_width: px(sidebar::DEFAULT_WIDTH),
             detail_width: px(detail::DEFAULT_WIDTH),
             table,
@@ -592,6 +599,10 @@ impl Taskfactory {
             table.delegate_mut().tasks = tasks;
             table.refresh(cx);
         });
+        // The table selects the Task again once it is back, which is not to open the panel.
+        if self.table.read(cx).selected_row().is_none() {
+            self.detail_open = false;
+        }
     }
 
     /// The buttons that turn the pages, and where among the rows the page is.
@@ -652,6 +663,11 @@ impl Render for Taskfactory {
         // Not by the table's Tasks, which are still on their way at first.
         let empty = self.rows.is_empty();
         let selected = table.selected_row().and_then(|row| tasks.get(row));
+        let detailed = selected.filter(|_| self.detail_open);
+        // Stays when the `Filter` leaves no rows, being the way back.
+        // Also before anything is read, to get away from a machine that cannot be.
+        let has_side = self.state.refreshed_at.is_some() || self.can_switch();
+        let side_shown = has_side && self.side_open;
         let error = self.state.error.as_ref().or(self.page_error.as_ref());
         let error = error.map(|error| {
             // Setup instructions, with nothing read yet to date.
@@ -697,16 +713,36 @@ impl Render for Taskfactory {
             || self.page_load.is_some()
             || self.search_load.is_some()
             || self.file_load.is_some();
-        // The icon shows what the table does now; the tooltip says what a click does.
         // Also the window's title bar. The detail panel, when shown, ends the window and holds
-        // the Windows buttons, and the side panel holds the traffic lights.
+        // the Windows buttons, and the side panel, when shown, holds the traffic lights.
         let toolbar = TitleBar::new()
-            .window_controls(empty)
-            .pl_2()
+            .window_controls(detailed.is_none())
+            .when(side_shown, |bar| bar.pl_2())
+            .child(
+                Button::new("side-panel")
+                    .ghost()
+                    .small()
+                    .icon(if side_shown {
+                        IconName::PanelLeftClose
+                    } else {
+                        IconName::PanelLeftOpen
+                    })
+                    .disabled(!has_side)
+                    .tooltip(if side_shown {
+                        "사이드 패널 접기"
+                    } else {
+                        "사이드 패널 펼치기"
+                    })
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.side_open = !this.side_open;
+                        cx.notify();
+                    })),
+            )
             .child(
                 Button::new("completed")
                     .ghost()
                     .small()
+                    // Shows what the table does now; the tooltip says what a click does.
                     .icon(if hiding {
                         IconName::EyeOff
                     } else {
@@ -785,7 +821,29 @@ impl Render for Taskfactory {
                         this.search.focus_handle(cx).focus(window, cx);
                     }))
                     .into_any_element()
-            }));
+            }))
+            .child(
+                div().mr_2().child(
+                    Button::new("detail-panel")
+                        .ghost()
+                        .small()
+                        .icon(if detailed.is_some() {
+                            IconName::PanelRightClose
+                        } else {
+                            IconName::PanelRightOpen
+                        })
+                        .disabled(selected.is_none())
+                        .tooltip(if detailed.is_some() {
+                            "상세 패널 접기"
+                        } else {
+                            "상세 패널 펼치기"
+                        })
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.detail_open = !this.detail_open;
+                            cx.notify();
+                        })),
+                ),
+            );
         let weeks = (self.show_stats && self.state.refreshed_at.is_some())
             .then(|| taskfactory::stats::bucketed(summaries, Local::now(), self.period));
         let picker = h_flex().gap_1().children(Period::ALL.map(|period| {
@@ -827,9 +885,9 @@ impl Render for Taskfactory {
                 }),
         );
         // Spans the window's height like the side panel.
-        let detail = (!empty).then(|| {
+        let detail = detailed.map(|task| {
             detail::panel(
-                selected,
+                task,
                 summaries,
                 self.previous(cx),
                 self.detail_width,
@@ -838,9 +896,7 @@ impl Render for Taskfactory {
                 cx,
             )
         });
-        // Stays when the `Filter` leaves no rows, being the way back.
-        // Also before anything is read, to get away from a machine that cannot be.
-        let side = (self.state.refreshed_at.is_some() || self.can_switch()).then(|| {
+        let side = side_shown.then(|| {
             let hidden = if self.filter.hide_completed {
                 completed
             } else {

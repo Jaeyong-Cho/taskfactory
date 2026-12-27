@@ -4,7 +4,7 @@ use crate::{Back, Taskfactory, attachment, sidebar};
 use chrono::{DateTime, Local};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
-    ActiveTheme as _, Icon, Sizable as _, StyledExt as _, TitleBar,
+    ActiveTheme as _, Sizable as _, StyledExt as _, TitleBar,
     button::{Button, ButtonVariants as _},
     clipboard::Clipboard,
     description_list::{DescriptionItem, DescriptionList},
@@ -30,7 +30,7 @@ pub fn dragged_width(x: Pixels, window: Pixels) -> Pixels {
 }
 
 pub fn panel(
-    task: Option<&Task>,
+    task: &Task,
     summaries: &[Summary],
     previous: Option<&str>,
     width: Pixels,
@@ -40,41 +40,32 @@ pub fn panel(
 ) -> impl IntoElement {
     let content = v_flex().size_full().gap_4().px_3().pt_3().text_sm();
     // Each Task scrolls from its own top.
-    let id = SharedString::from(task.map_or("detail", |task| &task.summary.uuid).to_owned());
-    let content = match task {
-        None => content
-            .items_center()
-            .justify_center()
-            .gap_2()
-            .text_color(cx.theme().muted_foreground)
-            .child(Icon::new(IconName::PanelRight).size_8())
-            .child("Task를 선택하면 상세 정보가 여기에 표시됩니다."),
-        Some(task) => content
-            .children(previous.map(|previous| back(previous, cx)))
-            .child(
-                div()
-                    .text_lg()
-                    .font_semibold()
-                    .child(task.description.clone()),
+    let id = SharedString::from(task.summary.uuid.clone());
+    let content = content
+        .children(previous.map(|previous| back(previous, cx)))
+        .child(
+            div()
+                .text_lg()
+                .font_semibold()
+                .child(task.description.clone()),
+        )
+        .child(attributes(task, now, cx))
+        .children((!task.dependencies.is_empty()).then(|| {
+            section("의존하는 Task", cx).children(
+                task.dependencies
+                    .iter()
+                    .map(|item| dependency(task, item, summaries, cx)),
             )
-            .child(attributes(task, now, cx))
-            .children((!task.dependencies.is_empty()).then(|| {
-                section("의존하는 Task", cx).children(
-                    task.dependencies
-                        .iter()
-                        .map(|item| dependency(task, item, summaries, cx)),
-                )
-            }))
-            .children((!task.annotations.is_empty()).then(|| {
-                let uuid = &task.summary.uuid;
-                section("Annotation", cx).children(
-                    task.annotations
-                        .iter()
-                        .enumerate()
-                        .map(|(index, item)| annotation(uuid, index, item, config, cx)),
-                )
-            })),
-    };
+        }))
+        .children((!task.annotations.is_empty()).then(|| {
+            let uuid = &task.summary.uuid;
+            section("Annotation", cx).children(
+                task.annotations
+                    .iter()
+                    .enumerate()
+                    .map(|(index, item)| annotation(uuid, index, item, config, cx)),
+            )
+        }));
     v_flex()
         .relative()
         .w(width)
