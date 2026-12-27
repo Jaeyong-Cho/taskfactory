@@ -105,8 +105,19 @@ const COLUMNS: [TableColumn; 9] = [
     TableColumn {
         key: "tags",
         name: "태그",
-        width: 105.,
-        cell: |task, _| task.summary.tags.join(", ").into_any_element(),
+        width: 160.,
+        cell: |task, _| {
+            h_flex()
+                .h_full()
+                .gap_1()
+                .children(
+                    task.summary
+                        .tags
+                        .iter()
+                        .map(|tag| theme::TagBadge::new(tag)),
+                )
+                .into_any_element()
+        },
     },
     TableColumn {
         key: "priority",
@@ -762,11 +773,12 @@ impl Render for Taskfactory {
             || self.search_load.is_some()
             || self.file_load.is_some();
         // Also the window's title bar. The detail panel, when shown, ends the window and holds
-        // the Windows buttons, and the side panel, when shown, holds the traffic lights. A full
-        // detail panel takes this bar's place.
+        // the Windows buttons, and the side panel, when shown, holds the traffic lights
+        // and the app icon. A full detail panel takes this bar's place.
         let toolbar = TitleBar::new()
             .window_controls(detailed.is_none())
             .when(side_shown, |bar| bar.pl_2())
+            .when(!side_shown, |bar| bar.child(theme::app_icon(loading, cx)))
             .child(
                 Button::new("side-panel")
                     .ghost()
@@ -825,8 +837,6 @@ impl Render for Taskfactory {
                     })),
             )
             .child(div().flex_1())
-            // Not in the content, which would move down for the length of every refresh.
-            .children(loading.then(|| div().pr_2().child(theme::loading_gear(cx))))
             // Off the detail panel, which would cut the focus ring.
             .child(div().mr_2().child(if searching {
                 div()
@@ -951,7 +961,7 @@ impl Render for Taskfactory {
                 .layout
                 .side_width
                 .map_or(px(sidebar::DEFAULT_WIDTH), px);
-            sidebar::panel(summaries.len() - hidden, width, self, cx)
+            sidebar::panel(summaries.len() - hidden, width, loading, self, cx)
         });
         h_flex()
             .size_full()

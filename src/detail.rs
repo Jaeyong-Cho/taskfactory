@@ -1,6 +1,7 @@
 //! The panel that shows everything about the selected Task.
 
-use crate::{Back, Taskfactory, attachment, sidebar, theme};
+use crate::theme::{self, TagBadge};
+use crate::{Back, Taskfactory, attachment, sidebar};
 use chrono::{DateTime, Local};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
@@ -89,9 +90,9 @@ pub fn panel(
                     .map(|(index, item)| annotation(uuid, index, item, config, cx)),
             )
         }));
-    let (width, loading, error) = match frame {
-        Frame::Beside(width) => (Some(width), false, None),
-        Frame::Full { loading, error } => (None, loading, error),
+    let (width, icon, error) = match frame {
+        Frame::Beside(width) => (Some(width), None, None),
+        Frame::Full { loading, error } => (None, Some(theme::app_icon(loading, cx)), error),
     };
     let full = width.is_none();
     let resize = Button::new("detail-full")
@@ -118,8 +119,8 @@ pub fn panel(
         }));
     // Its own title bar, the panel ending the window or being all of it.
     let title_bar = TitleBar::new()
+        .children(icon)
         .child(div().flex_1())
-        .children(loading.then(|| div().pr_2().child(theme::loading_gear(cx))))
         .child(resize);
     v_flex()
         .relative()
@@ -168,12 +169,7 @@ fn attributes(task: &Task, now: DateTime<Local>, cx: &App) -> impl IntoElement {
         h_flex()
             .flex_wrap()
             .gap_1()
-            .children(
-                summary
-                    .tags
-                    .iter()
-                    .map(|tag| Tag::secondary().small().child(tag.clone())),
-            )
+            .children(summary.tags.iter().map(|tag| TagBadge::new(tag)))
             .into_any_element()
     });
     let uuid = h_flex()

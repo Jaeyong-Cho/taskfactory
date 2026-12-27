@@ -3,14 +3,14 @@
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
-    ActiveTheme as _, Icon, h_flex,
+    ActiveTheme as _, Icon, TitleBar, h_flex,
     resizable::{HandleEdge, resize_handle},
     v_flex,
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-use crate::Taskfactory;
+use crate::{Taskfactory, theme};
 
 /// Width of one level of indent, which is also where its guide line runs.
 const INDENT: f32 = 16.;
@@ -47,6 +47,7 @@ pub fn dragged_width(x: Pixels) -> Pixels {
 pub fn panel(
     total: usize,
     width: Pixels,
+    loading: bool,
     this: &Taskfactory,
     cx: &Context<Taskfactory>,
 ) -> impl IntoElement {
@@ -170,19 +171,27 @@ pub fn panel(
 
     let list = v_flex()
         .id("sidebar")
-        .w(width)
-        .h_full()
+        .flex_1()
+        .min_h_0()
         .overflow_y_scroll()
         .p_1()
-        // Clears the traffic lights, which sit over the panel's top corner.
-        .when(cfg!(target_os = "macos"), |list| list.pt(px(34.)))
         .gap_px()
+        .children(rows);
+    let panel = v_flex()
+        .w(width)
+        .h_full()
         .bg(cx.theme().sidebar)
         .border_r_1()
         .border_color(cx.theme().sidebar_border)
-        .children(rows);
+        // Holds the traffic lights, and stays put when the list scrolls.
+        .child(
+            TitleBar::new()
+                .window_controls(false)
+                .child(theme::app_icon(loading, cx)),
+        )
+        .child(list);
     // The handle sits outside the scrolling list, so it stays put when the list scrolls.
-    div().relative().flex_shrink_0().child(list).child(
+    div().relative().flex_shrink_0().child(panel).child(
         resize_handle("sidebar-edge", Axis::Horizontal)
             .inside(HandleEdge::Trailing)
             .on_drag(ResizeDrag::Side, |drag, _, _, cx| cx.new(|_| drag.clone())),

@@ -5,8 +5,10 @@ use std::time::Duration;
 
 use chrono::{DateTime, Local, TimeDelta};
 use gpui_kit::component::{
-    ActiveTheme as _, Theme, ThemeConfig, ThemeMode, h_flex, progress::ProgressCircle,
+    ActiveTheme as _, Sizable as _, Theme, ThemeConfig, ThemeMode, h_flex,
+    progress::ProgressCircle, tag::Tag,
 };
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use taskfactory::refresh::Task;
 
@@ -101,6 +103,45 @@ pub fn style_row(row: Stateful<Div>, task: &Task, cx: &App) -> Stateful<Div> {
     }
 }
 
+const TAG_COLORS: usize = 6;
+
+/// Picks a tag's color by its name. The hash is our own, so the color stays the same in every build.
+fn tag_color(tag: &str) -> usize {
+    let hash = tag.bytes().fold(0u32, |hash, byte| {
+        hash.wrapping_mul(31).wrapping_add(byte.into())
+    });
+    hash as usize % TAG_COLORS
+}
+
+/// A tag's name in its own color.
+#[derive(IntoElement)]
+pub struct TagBadge(SharedString);
+
+impl TagBadge {
+    pub fn new(tag: &str) -> Self {
+        Self(tag.to_owned().into())
+    }
+}
+
+impl RenderOnce for TagBadge {
+    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+        let theme = cx.theme();
+        let colors: [Hsla; TAG_COLORS] = [
+            theme.red,
+            theme.green,
+            theme.blue,
+            theme.yellow,
+            theme.magenta,
+            theme.cyan,
+        ];
+        let color = colors[tag_color(&self.0)];
+        Tag::custom(color.opacity(0.12), color, color.opacity(0.3))
+            .small()
+            .flex_shrink_0()
+            .child(self.0)
+    }
+}
+
 /// The state circle's colors for a completed, an active and an idle Task; the statistics draw bars in them.
 /// Token's `bright_blue`, `gsign_add` and `gsign_untracked`, which the component theme has no color for.
 pub const COMPLETED: u32 = 0x40678a;
@@ -108,7 +149,7 @@ pub const ACTIVE: u32 = 0x23831e;
 pub const IDLE: u32 = 0xa5a29b;
 
 /// Whether the Task is completed, active, blocked, both of these or none, as a colored circle.
-/// The ring shows how many dependencies are finished, full without any. A rotating arc of the same size replaces it while the Task is active.
+/// The ring shows how many dependencies are finished, full without any. An active Task without any has a rotating arc of the same size instead.
 /// Beside it stand the finished and all dependencies in numbers, if there are any.
 pub fn state_circle(task: &Task) -> impl IntoElement {
     // Brighter than Token's text colors, which are too dark to tell apart in a circle.
@@ -129,28 +170,30 @@ pub fn state_circle(task: &Task) -> impl IntoElement {
                 task.summary.uuid
             )))
             .color(Hsla::from(color))
-            .loading(task.summary.active())
+            .loading(task.summary.active() && progress.is_none())
             .value(progress.map_or(100., |(done, total)| done as f32 / total as f32 * 100.))
             .size_4(),
         )
         .children(progress.map(|(done, total)| format!("{done}/{total}")))
 }
 
-/// The app's icon while something loads: the gear turns around the helmet, which stays upright.
-pub fn loading_gear(cx: &App) -> impl IntoElement {
+/// The app's icon. While something loads, the gear turns around the helmet, which stays upright.
+pub fn app_icon(loading: bool, cx: &App) -> impl IntoElement {
     let turn = TimedTransformation::rotation(Duration::from_secs(3), Transformation::default());
     div()
-        .id("loading")
-        .role(Role::ProgressIndicator)
-        .aria_label("불러오는 중")
+        .id("app-icon")
+        .when(loading, |icon| {
+            icon.role(Role::ProgressIndicator).aria_label("불러오는 중")
+        })
         .relative()
+        .flex_shrink_0()
         .size_5()
         .child(
             svg()
                 .data(include_bytes!("../assets/gear.svg"))
                 .size_full()
                 .text_color(cx.theme().foreground)
-                .with_timed_transformation(turn),
+                .when(loading, |gear| gear.with_timed_transformation(turn)),
         )
         .child(
             svg()
@@ -170,7 +213,7 @@ mod tests {
     use taskfactory::refresh::Task;
 
     // Not `super::*`: GPUI's own `test` attribute would come with it.
-    use super::{Rule, TOKEN_LIGHT, rule};
+    use super::{Rule, TOKEN_LIGHT, rule, tag_color};
 
     fn now() -> DateTime<Local> {
         Local.with_ymd_and_hms(2027, 1, 15, 12, 0, 0).unwrap()
@@ -240,6 +283,13 @@ mod tests {
             let actual = rule(&task(fields.clone(), blocked), now());
             assert_eq!(actual, expected, "{fields}, blocked: {blocked}");
         }
+    }
+
+    #[test]
+    fn the_common_tags_have_colors_of_their_own() {
+        let colors = ["ticket", "spec", "ready-for-agent", "ready-for-human"].map(tag_color);
+        let distinct: std::collections::HashSet<_> = colors.iter().collect();
+        assert_eq!(distinct.len(), colors.len(), "{colors:?}");
     }
 
     /// The component library drops a key it does not know, or a color it cannot read, in silence.
