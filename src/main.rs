@@ -42,6 +42,8 @@ const WINDOW_SIZE: Size<Pixels> = size(px(1400.), px(720.));
 
 /// How long to wait between checks for changed Tasks.
 const CHECK_INTERVAL: Duration = Duration::from_secs(5);
+/// How often to look for a new release while the window stays as it is.
+const UPDATE_INTERVAL: Duration = Duration::from_secs(5 * 60);
 
 struct TableColumn {
     key: &'static str,
@@ -243,6 +245,8 @@ struct Taskfactory {
     /// Of the file to open on its way. Replacing it cancels the older one.
     file_load: Option<Task<()>>,
     update: Update,
+    /// Looks for a new release now and then. Replacing it looks right away.
+    update_check: Task<()>,
 }
 
 impl Taskfactory {
@@ -319,10 +323,12 @@ impl Taskfactory {
             search_load: None,
             file_load: None,
             update: Update::None,
+            update_check: Self::check_updates(cx),
         };
         cx.observe_window_activation(window, |this, window, cx| {
             if window.is_window_active() {
                 this.load(cx);
+                this.update_check = Self::check_updates(cx);
             }
         })
         .detach();
@@ -380,18 +386,6 @@ impl Taskfactory {
             }
         })
         .detach();
-        cx.spawn(async move |this, cx| {
-            loop {
-                let found = cx.background_spawn(async { update::check() }).await;
-                if this.update(cx, |this, cx| this.checked(found, cx)).is_err() {
-                    break;
-                }
-                cx.background_executor()
-                    .timer(Duration::from_secs(60 * 60))
-                    .await;
-            }
-        })
-        .detach();
         this.install_task(cx);
         this
     }
@@ -413,6 +407,18 @@ impl Taskfactory {
             });
         })
         .detach();
+    }
+
+    fn check_updates(cx: &Context<Self>) -> Task<()> {
+        cx.spawn(async move |this, cx| {
+            loop {
+                let found = cx.background_spawn(async { update::check() }).await;
+                if this.update(cx, |this, cx| this.checked(found, cx)).is_err() {
+                    break;
+                }
+                cx.background_executor().timer(UPDATE_INTERVAL).await;
+            }
+        })
     }
 
     /// Offers the release that a check found, keeping why it failed to install.
@@ -448,7 +454,7 @@ impl Taskfactory {
         .detach();
     }
 
-    /// The toolbar button that installs a newer release, then restarts into it.
+    /// The title bar button that installs a newer release, then restarts into it.
     fn update_button(&self, cx: &Context<Self>) -> Option<Div> {
         let button = Button::new("update").primary().small();
         let button = match &self.update {
@@ -1179,6 +1185,7 @@ impl Render for Taskfactory {
                 detail::Frame::Full {
                     loading: (!side_shown).then_some(loading),
                     notice: self.error_notice(cx),
+                    update: self.update_button(cx),
                 }
             } else {
                 let width = self.layout.detail_width;
