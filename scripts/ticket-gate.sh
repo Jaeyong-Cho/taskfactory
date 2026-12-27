@@ -38,14 +38,14 @@ scripts/ticket-gate.sh finish <uuid> "<outcome>" <file>...'
 
 ticket() { # ticket <uuid>: the full uuid of an open ticket of this repo
   local id=''
-  [[ ! $1 =~ ^[0-9a-f]{8}(-[0-9a-f-]{27})?$ ]] || id=$(tickets "uuid:$1" | jq -r '.[].uuid')
+  [[ ! $1 =~ ^[0-9a-f]{8}(-[0-9a-f-]{27})?$ ]] || id=$(tickets "$1" | jq -r '.[].uuid')
   [[ -n $id ]] || { printf '%s is not the uuid of an open taskfactory ticket.\n' "$1" >&2; return 1; }
   echo "$id"
 }
 
 attachments() { # attachments <uuid>: where its files are kept. Worktrees and scratch directories get removed.
   local data
-  data=$(task _get rc.data.location)
+  data=$(task rc.verbose=nothing _show | sed -n 's/^data\.location=//p')
   echo "${data/#\~/$HOME}/attachments/$1"
 }
 
@@ -116,7 +116,7 @@ attach) # attach <uuid> <note> [<file>...]
 
 finish) # finish <uuid> <outcome> [<file>...]: attach the result and complete the ticket
   id=$(ticket "${2:-}")
-  if (($# < 4)) && [[ $(tickets "uuid:$id" | jq -r '.[].annotations[]?.description') != *"/attachments/$id/"* ]] &&
+  if (($# < 4)) && [[ $(tickets "$id" | jq -r '.[].annotations[]?.description') != *"/attachments/$id/"* ]] &&
     [[ -n $(git log --all --grep="^Ticket: *${id:0:8}" --format=%h -- :/src) ]]; then
     printf 'Ticket %s changes src/ but has no file attached.\n%s\n' "${id:0:8}" "$RESULT" >&2
     exit 1
@@ -157,7 +157,7 @@ commit-msg) # git hook: a work branch, and a commit naming a started ticket
     printf 'The commit message needs a trailer naming its ticket, such as "Ticket: 1d02b8e3".\n%s\n' "$START" >&2
     exit 1
   fi
-  if [[ $(tickets +ACTIVE "uuid:$id" | jq length) != 1 ]]; then
+  if [[ $(tickets +ACTIVE "$id" | jq length) != 1 ]]; then
     printf 'Ticket %s is not a started taskfactory ticket.\n%s\n' "$id" "$START" >&2
     exit 1
   fi

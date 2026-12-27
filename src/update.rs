@@ -108,7 +108,7 @@ pub fn replace(exe: &Path, new: &Path) -> io::Result<()> {
 }
 
 /// What the command printed, or the last thing it said when it failed.
-fn run(command: &mut Command) -> io::Result<String> {
+pub(crate) fn run(command: &mut Command) -> io::Result<String> {
     // The GUI has no console, so Windows would open one for the child.
     #[cfg(windows)]
     std::os::windows::process::CommandExt::creation_flags(

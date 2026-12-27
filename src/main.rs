@@ -29,7 +29,7 @@ use gpui_kit::*;
 use taskfactory::filter::Filter;
 use taskfactory::layout::{Layout, WindowSize};
 use taskfactory::refresh::{self, Config, PAGE_SIZE, State};
-use taskfactory::setup::{Platform, Setup};
+use taskfactory::setup::{self, Platform, Setup};
 use taskfactory::stats::Period;
 use taskfactory::trail::Trail;
 use taskfactory::update::{self, Version};
@@ -234,6 +234,8 @@ struct Taskfactory {
     page_error: Option<refresh::Error>,
     /// Why the terminal of the `Setup` did not open, or could not reach its host.
     setup_error: Option<String>,
+    /// Why `task` could not be installed on the `PATH` of this computer.
+    install_error: Option<String>,
     /// The notice whose detail is shown.
     explained: Option<notice::Kind>,
     /// Of the search on its way. Replacing it cancels the older one.
@@ -312,6 +314,7 @@ impl Taskfactory {
             page_load: None,
             page_error: None,
             setup_error: None,
+            install_error: None,
             explained: None,
             search_load: None,
             file_load: None,
@@ -389,7 +392,27 @@ impl Taskfactory {
             }
         })
         .detach();
+        this.install_task(cx);
         this
+    }
+
+    /// Installs `task` for the terminals of a Windows computer that lacks it. The app itself runs
+    /// the one it carries, so nothing waits for this.
+    fn install_task(&mut self, cx: &mut Context<Self>) {
+        self.install_error = None;
+        cx.notify();
+        let work = cx.background_spawn(async { setup::install_on_path() });
+        cx.spawn(async move |this, cx| {
+            let Err(error) = work.await else {
+                return;
+            };
+            // Fails only once the window is gone.
+            let _ = this.update(cx, |this, cx| {
+                this.install_error = Some(error.to_string());
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     /// Offers the release that a check found, keeping why it failed to install.
@@ -1126,6 +1149,7 @@ impl Render for Taskfactory {
                 )
                 .children((!full).then(|| self.error_notice(cx)).flatten())
                 .children(self.update_notice(cx))
+                .children(self.install_notice(cx))
                 .children(weeks.map(|weeks| {
                     graphs::panel(
                         self.period,

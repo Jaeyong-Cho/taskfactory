@@ -7,9 +7,13 @@ use std::process::Command;
 use std::thread;
 
 use crate::refresh::quote;
+use crate::update::run;
 
 /// Sent whole over SSH, so that the host needs nothing of the app.
 const SCRIPT: &str = include_str!("../assets/install-task.sh");
+
+/// Installs `task.exe` for the terminals of a Windows computer that has none on the `PATH`.
+pub const WINDOWS_SCRIPT: &str = include_str!("../assets/install-task.ps1");
 
 #[cfg(windows)]
 const CREATE_NEW_CONSOLE: u32 = 0x0000_0010;
@@ -170,6 +174,25 @@ impl Setup {
         }
         Ok(())
     }
+}
+
+/// Makes `task` a command in the terminals of this Windows computer, unless it is one already.
+/// Does nothing on other platforms.
+pub fn install_on_path() -> io::Result<()> {
+    if Platform::current() == Platform::Windows {
+        run(&mut powershell(WINDOWS_SCRIPT))?;
+    }
+    Ok(())
+}
+
+/// Runs `script` in the PowerShell that every Windows has.
+pub fn powershell(script: &str) -> Command {
+    let mut command = Command::new("powershell.exe");
+    command
+        .args(["-NoProfile", "-NonInteractive", "-Command", script])
+        // That of a PowerShell 7 which started the app would hide the modules of this one.
+        .env_remove("PSModulePath");
+    command
 }
 
 fn on_path(program: &str) -> bool {

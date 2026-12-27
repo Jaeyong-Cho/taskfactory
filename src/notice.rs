@@ -17,6 +17,8 @@ pub enum Kind {
     /// Of a refresh, page, search or file.
     Read,
     Update,
+    /// Of `task` on the `PATH`.
+    Install,
 }
 
 impl Taskfactory {
@@ -98,6 +100,31 @@ impl Taskfactory {
         Some(notice.child(h_flex().child(self.fold(Kind::Update, cx))))
     }
 
+    /// Why `task` could not be installed for the terminals of this computer.
+    pub fn install_notice(&self, cx: &Context<Self>) -> Option<Div> {
+        let error = self.install_error.as_ref()?;
+        let notice = self.notice(
+            Kind::Install,
+            "터미널에서 쓸 task 명령을 설치하지 못했습니다.",
+            "앱은 그대로 쓸 수 있습니다. 네트워크 연결을 확인한 뒤 다시 시도하세요.",
+            error,
+            cx,
+        );
+        let retry = Button::new("retry-install")
+            .small()
+            .icon(IconName::RefreshCw)
+            .label("다시 시도")
+            .on_click(cx.listener(|this, _, _, cx| this.install_task(cx)));
+        Some(
+            notice.child(
+                h_flex()
+                    .gap_2()
+                    .child(retry)
+                    .child(self.fold(Kind::Install, cx)),
+            ),
+        )
+    }
+
     fn notice(
         &self,
         kind: Kind,
@@ -145,6 +172,7 @@ impl Taskfactory {
         Button::new(match kind {
             Kind::Read => "read-detail",
             Kind::Update => "update-detail",
+            Kind::Install => "install-detail",
         })
         .ghost()
         .small()

@@ -6,6 +6,8 @@ A desktop app that shows the tasks held in [Taskwarrior](https://taskwarrior.org
 
 The app runs the `task` command. On Windows it carries [`task.exe`](https://github.com/Jaeyong-Cho/taskwarrior-powershell), puts it in `%LOCALAPPDATA%\taskfactory`, and reads the database that Taskwarrior and that `task.exe` use, `%USERPROFILE%\.task` by default. It holds software of others, listed in [THIRD-PARTY-NOTICES.txt](https://github.com/Jaeyong-Cho/taskwarrior-powershell/releases/latest/download/THIRD-PARTY-NOTICES.txt).
 
+So that `task` also works in a terminal on Windows, the app looks for a `task.exe` on the `PATH` when it starts. If there is none, it runs the [installer of taskwarrior-powershell](https://github.com/Jaeyong-Cho/taskwarrior-powershell#install), which puts the latest one in `%LOCALAPPDATA%\Programs\taskwarrior-powershell` and adds that directory to your `PATH`. Open a new terminal to use it.
+
 Elsewhere, where `task` or its `.taskrc` is missing, a button under the error sets it up: **Taskwarrior 설치** or **Taskwarrior 설정**. The button opens a terminal, where you can type the passwords it asks for, and runs [`assets/install-task.sh`](assets/install-task.sh) on the machine whose tasks you are looking at. When it is done, return to the app, which refreshes by itself.
 
 The script installs with Homebrew on a Mac, installing Homebrew first if there is none, and with `apt-get`, `dnf`, `pacman`, `zypper` or `apk` on Linux. On Windows the button is offered for SSH hosts only, since the app carries its own `task`. It creates an empty `~/.taskrc` if there is no `.taskrc`. There is no button when the configuration file names the `task` path.
