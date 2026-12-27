@@ -155,11 +155,11 @@ fn counts_the_last_24_clock_hours_across_midnight() {
 #[test]
 fn formats_a_duration_as_whole_days_hours_and_minutes() {
     let formatted = |minutes| format_duration(Duration::minutes(minutes));
-    assert_eq!(formatted(26 * 60 + 5), "1일 2시간 5분");
-    assert_eq!(formatted(90), "1시간 30분");
-    assert_eq!(formatted(3 * 24 * 60), "3일");
-    assert_eq!(formatted(24 * 60 + 5), "1일 5분");
-    assert_eq!(formatted(0), "0분");
+    assert_eq!(formatted(26 * 60 + 5), "1d 2h 5m");
+    assert_eq!(formatted(90), "1h 30m");
+    assert_eq!(formatted(3 * 24 * 60), "3d");
+    assert_eq!(formatted(24 * 60 + 5), "1d 5m");
+    assert_eq!(formatted(0), "0m");
 }
 
 #[test]

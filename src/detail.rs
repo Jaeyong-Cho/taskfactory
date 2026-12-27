@@ -19,6 +19,7 @@ use gpui_kit::component::{
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use taskfactory::annotation::{file_path, markdown};
+use taskfactory::language::tr;
 use taskfactory::refresh::{Annotation, Config, Dependency, Summary, Task};
 
 const MIN_WIDTH: f32 = 280.;
@@ -79,7 +80,7 @@ pub fn panel(
         )
         .child(attributes(task, Local::now(), cx))
         .children((!task.dependencies.is_empty()).then(|| {
-            section("의존하는 Task", cx).children(
+            section(tr("Depends on", "의존하는 Task"), cx).children(
                 task.dependencies
                     .iter()
                     .map(|item| dependency(task, item, summaries, cx)),
@@ -118,9 +119,9 @@ pub fn panel(
             IconName::Maximize2
         })
         .tooltip(if full {
-            "상세 패널 원래 크기로"
+            tr("Restore the detail panel", "상세 패널 원래 크기로")
         } else {
-            "상세 패널 전체로 펼치기"
+            tr("Maximize the detail panel", "상세 패널 전체로 펼치기")
         })
         .on_click(cx.listener(|this, _, _, cx| {
             this.detail = if this.detail == View::Full {
@@ -194,28 +195,28 @@ fn attributes(task: &Task, now: DateTime<Local>, cx: &App) -> impl IntoElement {
         .child(
             Clipboard::new(SharedString::from(format!("copy-{}", summary.uuid)))
                 .value(summary.uuid.clone())
-                .tooltip("UUID 복사"),
+                .tooltip(tr("Copy UUID", "UUID 복사")),
         )
         .into_any_element();
     let attributes = [
-        ("상태", text(task.state_label())),
-        ("프로젝트", project),
-        ("태그", tags),
-        ("우선순위", text(&task.priority)),
+        (tr("State", "상태"), text(task.state_label())),
+        (tr("Project", "프로젝트"), project),
+        (tr("Tags", "태그"), tags),
+        (tr("Priority", "우선순위"), text(&task.priority)),
         ("Urgency", text(&format!("{:.1}", task.urgency))),
-        ("마감", date(task.due)),
-        ("예정", date(task.scheduled)),
-        ("대기", date(task.wait)),
-        ("만료", date(task.until)),
-        ("시작", date(summary.start)),
-        ("생성", date(summary.entry)),
-        ("수정", date(task.modified)),
-        ("완료", date(summary.end)),
+        (tr("Due", "마감"), date(task.due)),
+        (tr("Scheduled", "예정"), date(task.scheduled)),
+        (tr("Wait", "대기"), date(task.wait)),
+        (tr("Expires", "만료"), date(task.until)),
+        (tr("Started", "시작"), date(summary.start)),
+        (tr("Created", "생성"), date(summary.entry)),
+        (tr("Modified", "수정"), date(task.modified)),
+        (tr("Completed", "완료"), date(summary.end)),
         (
             if summary.completed() {
-                "소요 시간"
+                tr("Took", "소요 시간")
             } else {
-                "경과 시간"
+                tr("Elapsed", "경과 시간")
             },
             summary
                 .elapsed(now)
@@ -226,7 +227,7 @@ fn attributes(task: &Task, now: DateTime<Local>, cx: &App) -> impl IntoElement {
     DescriptionList::horizontal()
         .bordered(false)
         .columns(1)
-        .label_width(px(72.))
+        .label_width(px(84.))
         .children(attributes.into_iter().filter_map(|(name, value)| {
             let name = div().text_color(cx.theme().muted_foreground).child(name);
             Some(DescriptionItem::new(name.into_any_element()).value(value?))
@@ -240,7 +241,7 @@ fn back(previous: &str, cx: &Context<Taskfactory>) -> impl IntoElement {
         .small()
         .icon(IconName::ArrowLeft)
         .label(previous.to_owned())
-        .tooltip_with_action("뒤로", &Back, None)
+        .tooltip_with_action(tr("Back", "뒤로"), &Back, None)
         // A long description is cut short instead of widening the panel.
         .flex_shrink(1.)
         .min_w_0()
@@ -337,7 +338,7 @@ pub fn date_time(at: DateTime<Local>) -> String {
     at.format("%Y-%m-%d %H:%M").to_string()
 }
 
-/// A span as the screen shows it: the two largest units, such as `2일 3시간`.
+/// A span as the screen shows it: the two largest units, such as `2d 3h`.
 pub fn duration(span: chrono::Duration) -> String {
     let (days, hours, minutes) = (
         span.num_days(),
@@ -345,9 +346,9 @@ pub fn duration(span: chrono::Duration) -> String {
         span.num_minutes() % 60,
     );
     match (days, hours, minutes) {
-        (0, 0, 0) => "1분 미만".into(),
-        (0, 0, m) => format!("{m}분"),
-        (0, h, m) => format!("{h}시간 {m}분"),
-        (d, h, _) => format!("{d}일 {h}시간"),
+        (0, 0, 0) => tr("<1m", "1분 미만").into(),
+        (0, 0, m) => tr(format!("{m}m"), format!("{m}분")),
+        (0, h, m) => tr(format!("{h}h {m}m"), format!("{h}시간 {m}분")),
+        (d, h, _) => tr(format!("{d}d {h}h"), format!("{d}일 {h}시간")),
     }
 }

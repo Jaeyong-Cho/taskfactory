@@ -15,6 +15,7 @@ use std::time::{Duration, Instant};
 use chrono::{DateTime, Local, NaiveDateTime};
 use serde::{Deserialize, Deserializer};
 
+use crate::language::tr;
 use crate::setup::Setup;
 use crate::ssh_config;
 
@@ -32,6 +33,10 @@ const OVERRIDE_REPORTS: [&str; 3] = [
 
 #[cfg(windows)]
 pub(crate) const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+/// The name of this computer among the machines, in every language, so that switching the language
+/// stays attached to it.
+pub const THIS_COMPUTER: &str = "This computer";
 
 /// The Tasks the table shows at a time.
 pub const PAGE_SIZE: usize = 50;
@@ -174,9 +179,10 @@ fn machines(config: &Config) -> Result<Vec<(String, Source)>, Error> {
         machine,
     } = settings.unwrap_or_default();
     let filled = |key: &str, value: Option<&str>| match value {
-        Some(value) if value.trim().is_empty() => {
-            Err(bad(&format!("`{key}`의 값이 비어 있습니다.")))
-        }
+        Some(value) if value.trim().is_empty() => Err(bad(&tr(
+            format!("The value of `{key}` is empty."),
+            format!("`{key}`의 값이 비어 있습니다."),
+        ))),
         _ => Ok(()),
     };
     filled("host", host.as_deref())?;
@@ -199,7 +205,7 @@ fn machines(config: &Config) -> Result<Vec<(String, Source)>, Error> {
                 ssh: None,
                 timeout: config.timeout,
             };
-            ("이 컴퓨터".to_owned(), source)
+            (THIS_COMPUTER.to_owned(), source)
         }
     };
     let mut machines = vec![first];
@@ -211,7 +217,10 @@ fn machines(config: &Config) -> Result<Vec<(String, Source)>, Error> {
     }
     let mut names = HashSet::new();
     if let Some((name, _)) = machines.iter().find(|(name, _)| !names.insert(name)) {
-        return Err(bad(&format!("머신 이름 `{name}`이 겹칩니다.")));
+        return Err(bad(&tr(
+            format!("More than one machine is named `{name}`."),
+            format!("머신 이름 `{name}`이 겹칩니다."),
+        )));
     }
     for host in config.home.iter().flat_map(|home| ssh_config::hosts(home)) {
         let listed = |(name, source): &(String, Source)| {
@@ -237,7 +246,11 @@ impl Source {
             .find(|(name, _)| wanted.is_none_or(|wanted| wanted == name))
             .map(|(_, source)| source)
             .ok_or_else(|| {
-                let said = format!("머신 `{}`이 없습니다.", wanted.map_or("", String::as_str));
+                let name = wanted.map_or("", String::as_str);
+                let said = tr(
+                    format!("There is no machine `{name}`."),
+                    format!("머신 `{name}`이 없습니다."),
+                );
                 Error::new(
                     ErrorKind::BadConfig,
                     &config.file.display().to_string(),
@@ -384,56 +397,122 @@ impl Error {
     pub fn explained(&self) -> (&'static str, &'static str) {
         match self.kind {
             ErrorKind::TaskNotFound => (
-                "Taskwarrior를 찾을 수 없습니다.",
-                "Taskwarrior를 설치하거나 설정 파일의 task 경로를 확인하세요.",
+                tr(
+                    "Taskwarrior was not found.",
+                    "Taskwarrior를 찾을 수 없습니다.",
+                ),
+                tr(
+                    "Install Taskwarrior, or check the task path in the configuration file.",
+                    "Taskwarrior를 설치하거나 설정 파일의 task 경로를 확인하세요.",
+                ),
             ),
             ErrorKind::Unpack => (
-                "앱에 들어 있는 task.exe를 준비하지 못했습니다.",
-                "디스크 공간을 확인하고, 백신 프로그램이 task.exe를 막았는지 확인하세요.",
+                tr(
+                    "The task.exe that the app carries could not be put in place.",
+                    "앱에 들어 있는 task.exe를 준비하지 못했습니다.",
+                ),
+                tr(
+                    "Check the disk space, and whether an antivirus program blocked task.exe.",
+                    "디스크 공간을 확인하고, 백신 프로그램이 task.exe를 막았는지 확인하세요.",
+                ),
             ),
             ErrorKind::NoTaskrc => (
-                "Taskwarrior의 설정 파일(.taskrc)이 없습니다.",
-                "터미널에서 task를 한 번 실행하면 만들 수 있습니다.",
+                tr(
+                    "Taskwarrior has no configuration file (.taskrc).",
+                    "Taskwarrior의 설정 파일(.taskrc)이 없습니다.",
+                ),
+                tr(
+                    "Run task once in a terminal to create it.",
+                    "터미널에서 task를 한 번 실행하면 만들 수 있습니다.",
+                ),
             ),
             ErrorKind::BadOutput => (
-                "Taskwarrior의 응답을 읽을 수 없습니다.",
-                "Taskwarrior를 최신 버전으로 업데이트한 뒤 다시 시도하세요.",
+                tr(
+                    "The answer of Taskwarrior could not be read.",
+                    "Taskwarrior의 응답을 읽을 수 없습니다.",
+                ),
+                tr(
+                    "Update Taskwarrior to the latest version, then try again.",
+                    "Taskwarrior를 최신 버전으로 업데이트한 뒤 다시 시도하세요.",
+                ),
             ),
             ErrorKind::SshNotFound => (
-                "ssh 프로그램을 찾을 수 없습니다.",
-                "OpenSSH를 설치한 뒤 다시 시도하세요.",
+                tr(
+                    "The ssh program was not found.",
+                    "ssh 프로그램을 찾을 수 없습니다.",
+                ),
+                tr(
+                    "Install OpenSSH, then try again.",
+                    "OpenSSH를 설치한 뒤 다시 시도하세요.",
+                ),
             ),
             ErrorKind::Connection => (
-                "SSH 접속에 실패했습니다.",
-                "네트워크 연결과 호스트 이름을 확인하세요.",
+                tr("The SSH connection failed.", "SSH 접속에 실패했습니다."),
+                tr(
+                    "Check the network connection and the host name.",
+                    "네트워크 연결과 호스트 이름을 확인하세요.",
+                ),
             ),
             ErrorKind::Authentication => (
-                "SSH 인증에 실패했습니다.",
-                "비밀번호를 묻지 않는 키 접속이 필요합니다.",
+                tr("The SSH authentication failed.", "SSH 인증에 실패했습니다."),
+                tr(
+                    "The host needs key-based access that asks for no password.",
+                    "비밀번호를 묻지 않는 키 접속이 필요합니다.",
+                ),
             ),
             ErrorKind::HostKey => (
-                "SSH 호스트 키를 확인할 수 없습니다.",
-                "터미널에서 ssh로 한 번 접속해 호스트 키를 등록하세요.",
+                tr(
+                    "The SSH host key could not be verified.",
+                    "SSH 호스트 키를 확인할 수 없습니다.",
+                ),
+                tr(
+                    "Connect once with ssh in a terminal to register the host key.",
+                    "터미널에서 ssh로 한 번 접속해 호스트 키를 등록하세요.",
+                ),
             ),
             ErrorKind::RemoteTaskNotFound => (
-                "원격 컴퓨터에서 Taskwarrior를 찾을 수 없습니다.",
-                "Taskwarrior를 설치하거나 설정 파일의 task에 전체 경로를 적으세요.",
+                tr(
+                    "Taskwarrior was not found on the remote computer.",
+                    "원격 컴퓨터에서 Taskwarrior를 찾을 수 없습니다.",
+                ),
+                tr(
+                    "Install Taskwarrior, or give its full path as task in the configuration file.",
+                    "Taskwarrior를 설치하거나 설정 파일의 task에 전체 경로를 적으세요.",
+                ),
             ),
             ErrorKind::Timeout => (
-                "제한 시간 안에 응답이 없습니다.",
-                "컴퓨터와 네트워크 상태를 확인한 뒤 다시 시도하세요.",
+                tr(
+                    "There was no answer in time.",
+                    "제한 시간 안에 응답이 없습니다.",
+                ),
+                tr(
+                    "Check the computer and the network, then try again.",
+                    "컴퓨터와 네트워크 상태를 확인한 뒤 다시 시도하세요.",
+                ),
             ),
             ErrorKind::BadConfig => (
-                "설정 파일이 잘못되었습니다.",
-                "자세히를 눌러 잘못된 곳을 확인하고 파일을 고치세요.",
+                tr(
+                    "The configuration file is not valid.",
+                    "설정 파일이 잘못되었습니다.",
+                ),
+                tr(
+                    "Press Show details to see what is wrong, then correct the file.",
+                    "자세히를 눌러 잘못된 곳을 확인하고 파일을 고치세요.",
+                ),
             ),
             ErrorKind::File => (
-                "파일을 읽을 수 없습니다.",
-                "파일이 있는지, 읽을 권한이 있는지 확인하세요.",
+                tr("The file could not be read.", "파일을 읽을 수 없습니다."),
+                tr(
+                    "Check that the file exists and that you may read it.",
+                    "파일이 있는지, 읽을 권한이 있는지 확인하세요.",
+                ),
             ),
             ErrorKind::Other => (
-                "Taskwarrior 실행에 실패했습니다.",
-                "자세히를 눌러 Taskwarrior가 알린 내용을 확인하세요.",
+                tr("Taskwarrior failed.", "Taskwarrior 실행에 실패했습니다."),
+                tr(
+                    "Press Show details to see what Taskwarrior reported.",
+                    "자세히를 눌러 Taskwarrior가 알린 내용을 확인하세요.",
+                ),
             ),
         }
     }
@@ -584,12 +663,12 @@ impl Task {
     /// Whether it is completed, active, blocked, both of these or none, in words.
     pub fn state_label(&self) -> &'static str {
         if self.summary.completed() {
-            return "완료";
+            return tr("Completed", "완료");
         }
         match (self.summary.active(), self.blocked) {
-            (true, true) => "진행 중, 막힘",
-            (true, false) => "진행 중",
-            (false, true) => "막힘",
+            (true, true) => tr("Active, blocked", "진행 중, 막힘"),
+            (true, false) => tr("Active", "진행 중"),
+            (false, true) => tr("Blocked", "막힘"),
             (false, false) => "",
         }
     }

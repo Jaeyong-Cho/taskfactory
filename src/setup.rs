@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::thread;
 
+use crate::language::{Language, tr};
 use crate::refresh::quote;
 use crate::update::run;
 
@@ -68,11 +69,17 @@ impl Setup {
         self.installs
     }
 
+    /// The script that speaks the current language.
+    fn install_script() -> String {
+        let code = Language::current().code();
+        SCRIPT.replacen("language=en", &format!("language={code}"), 1)
+    }
+
     /// The arguments of `ssh` that run the script on `host`. Without `BatchMode`, so that
     /// passwords can be typed.
     fn ssh_args(host: &str) -> [String; 4] {
         // The login shell may not be a POSIX one.
-        let line = format!("sh -c {}", quote(SCRIPT));
+        let line = format!("sh -c {}", quote(&Self::install_script()));
         ["-t".into(), "--".into(), host.into(), line]
     }
 
@@ -86,13 +93,14 @@ impl Setup {
             Platform::Windows => return None,
         };
         let text = match &self.host {
-            None => SCRIPT.to_owned(),
+            None => Self::install_script(),
             Some(host) => {
                 let words = Self::ssh_args(host).map(|word| quote(&word));
                 // The window would close on what `ssh` itself says.
                 format!(
-                    "#!/bin/sh\nssh {}\n[ $? != 255 ] || {{ printf 'Enter 키를 누르면 닫습니다.'; read -r _; }}\n",
-                    words.join(" ")
+                    "#!/bin/sh\nssh {}\n[ $? != 255 ] || {{ printf '{}'; read -r _; }}\n",
+                    words.join(" "),
+                    tr("Press Enter to close.", "Enter 키를 누르면 닫습니다.")
                 )
             }
         };
@@ -123,7 +131,11 @@ impl Setup {
                 let Some((terminal, before)) = TERMINALS.iter().find(|(name, _)| installed(name))
                 else {
                     let said = format!(
-                        "터미널을 찾을 수 없습니다. 터미널에서 직접 실행하세요:\nsh {}",
+                        "{}\nsh {}",
+                        tr(
+                            "No terminal was found. Run this in a terminal yourself:",
+                            "터미널을 찾을 수 없습니다. 터미널에서 직접 실행하세요:"
+                        ),
                         quote(&file.to_string_lossy())
                     );
                     return Err(io::Error::new(io::ErrorKind::NotFound, said));
@@ -166,8 +178,13 @@ impl Setup {
             Platform::Windows => {
                 if child.wait()?.code() == Some(255) {
                     let host = self.host.as_deref().unwrap_or_default();
-                    return Err(io::Error::other(format!(
-                        "SSH 접속에 실패했습니다. 터미널에서 `ssh {host}`로 접속되는지 확인하세요."
+                    return Err(io::Error::other(tr(
+                        format!(
+                            "The SSH connection failed. Check that `ssh {host}` connects in a terminal."
+                        ),
+                        format!(
+                            "SSH 접속에 실패했습니다. 터미널에서 `ssh {host}`로 접속되는지 확인하세요."
+                        ),
                     )));
                 }
             }

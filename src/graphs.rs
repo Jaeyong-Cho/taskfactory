@@ -14,6 +14,7 @@ use gpui_kit::component::{
     v_flex,
 };
 use gpui_kit::{prelude::FluentBuilder as _, *};
+use taskfactory::language::tr;
 use taskfactory::stats::{Bucket, Period, format_duration, tick_step};
 
 use crate::theme;
@@ -24,7 +25,7 @@ const MAX_LABELS: usize = 8;
 /// The room a label takes, such as `12/27`, with a gap to the next.
 const LABEL_WIDTH: f32 = 32.;
 
-/// The room left of a plot for the longest value label, such as `1일 16시간`.
+/// The room left of a plot for the longest value label, such as `1일 16시간` in Korean.
 const VALUE_LABEL_WIDTH: f32 = 56.;
 
 /// Fits the view picker. In less room, the charts stack.
@@ -39,8 +40,8 @@ pub enum View {
     PerSpan,
 }
 
-/// The name, color and count of one kind of Task in a bar.
-type Series = (&'static str, u32, fn(&Bucket) -> usize);
+/// The name in English and in Korean, the color and the count of one kind of Task in a bar.
+type Series = ((&'static str, &'static str), u32, fn(&Bucket) -> usize);
 
 impl View {
     pub const ALL: [View; 2] = [View::Total, View::PerSpan];
@@ -48,8 +49,8 @@ impl View {
     /// The view's name, as the user picks it.
     pub fn name(self) -> &'static str {
         match self {
-            View::Total => "누적 현황",
-            View::PerSpan => "구간별",
+            View::Total => tr("Cumulative", "누적 현황"),
+            View::PerSpan => tr("Per period", "구간별"),
         }
     }
 
@@ -58,13 +59,15 @@ impl View {
         match self {
             // The first sits at the base.
             View::Total => &[
-                ("완료", theme::COMPLETED, |w| w.total_completed),
-                ("진행 중", theme::ACTIVE, |w| w.in_progress),
-                ("대기", theme::IDLE, |w| w.waiting),
+                (("Completed", "완료"), theme::COMPLETED, |w| {
+                    w.total_completed
+                }),
+                (("Active", "진행 중"), theme::ACTIVE, |w| w.in_progress),
+                (("Not started", "대기"), theme::IDLE, |w| w.waiting),
             ],
             View::PerSpan => &[
-                ("생성", theme::CREATED, |w| w.created),
-                ("완료", theme::COMPLETED, |w| w.completed),
+                (("Created", "생성"), theme::CREATED, |w| w.created),
+                (("Completed", "완료"), theme::COMPLETED, |w| w.completed),
             ],
         }
     }
@@ -205,7 +208,7 @@ fn counts(
                 .gap_1()
                 .items_center()
                 .child(div().size_3().bg(rgb(*color)))
-                .child(*name)
+                .child(tr(name.0, name.1))
         }));
     // As shares of the width.
     let scale = bands(weeks, 1.);
@@ -223,7 +226,7 @@ fn counts(
         let label = period.label(w.start);
         let counts: Vec<_> = series
             .iter()
-            .map(|(name, color, count)| (*name, *color, count(w)))
+            .map(|(name, color, count)| (tr(name.0, name.1), *color, count(w)))
             .collect();
         let total = (view == View::Total).then(|| view.height(w));
         v_flex()
@@ -265,7 +268,7 @@ fn counts(
                                 .iter()
                                 .map(|(name, color, count)| row(name, Some(*color), *count)),
                         )
-                        .children(total.map(|total| row("전체", None, total)))
+                        .children(total.map(|total| row(tr("All", "전체"), None, total)))
                 })
                 .build(window, cx)
             })
@@ -335,8 +338,11 @@ pub fn panel(
                 .items_end()
                 .gap_4()
                 .child(counts(view, view_picker, period, weeks, cx))
-                .child(chart("평균 완료 시간", period, weeks, |w| {
-                    hours(w.average)
-                })),
+                .child(chart(
+                    tr("Average completion time", "평균 완료 시간"),
+                    period,
+                    weeks,
+                    |w| hours(w.average),
+                )),
         )
 }

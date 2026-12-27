@@ -9,6 +9,8 @@ use gpui_kit::component::{
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
+use taskfactory::language::tr;
+use taskfactory::refresh::THIS_COMPUTER;
 
 use crate::{Taskfactory, theme};
 
@@ -43,7 +45,7 @@ pub fn dragged_width(x: Pixels) -> Pixels {
     x.clamp(px(MIN_WIDTH), px(MAX_WIDTH))
 }
 
-/// `total` is the number of Tasks under `전체`.
+/// `total` is the number of Tasks under `All`.
 pub fn panel(
     total: usize,
     width: Pixels,
@@ -55,10 +57,14 @@ pub fn panel(
     let mut rows = Vec::new();
     if this.can_switch() {
         let open = this.unfolded.contains("machines");
-        rows.push(heading("machines", "머신", open, cx));
+        rows.push(heading("machines", tr("Machines", "머신"), open, cx));
         for name in this.state.machines.iter().take_while(|_| open) {
             let selected = this.attached() == Some(name);
-            let label = name.clone();
+            let label = if name == THIS_COMPUTER {
+                tr(THIS_COMPUTER, "이 컴퓨터")
+            } else {
+                name
+            };
             let name = name.clone();
             rows.push(
                 row(
@@ -66,7 +72,7 @@ pub fn panel(
                     1,
                     None,
                     IconName::Monitor,
-                    &label,
+                    label,
                     0,
                     selected,
                     cx,
@@ -83,7 +89,7 @@ pub fn panel(
             0,
             None,
             IconName::Inbox,
-            "전체",
+            tr("All", "전체"),
             total,
             filter.project.is_none() && filter.tag.is_none(),
             cx,
@@ -97,7 +103,7 @@ pub fn panel(
 
     if !this.projects.is_empty() {
         let open = this.unfolded.contains("projects");
-        rows.push(heading("projects", "프로젝트", open, cx));
+        rows.push(heading("projects", tr("Projects", "프로젝트"), open, cx));
         let mut hidden: Option<&str> = None;
         for (ix, (name, count)) in this.projects.iter().enumerate() {
             // Lists run depth first, so what a folded project hides is the run that follows it.
@@ -145,7 +151,7 @@ pub fn panel(
 
     if !this.tags.is_empty() {
         let open = this.unfolded.contains("tags");
-        rows.push(heading("tags", "태그", open, cx));
+        rows.push(heading("tags", tr("Tags", "태그"), open, cx));
         for (name, count) in this.tags.iter().take_while(|_| open) {
             let selected = filter.tag.as_ref() == Some(name);
             let label = name.clone();

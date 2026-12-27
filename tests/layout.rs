@@ -2,6 +2,7 @@
 
 use std::fs;
 
+use taskfactory::language::Language;
 use taskfactory::layout::{Layout, WindowSize};
 
 #[test]
@@ -11,6 +12,7 @@ fn saved_widths_load_again_from_a_directory_that_was_not_there() {
     let layout = Layout {
         side_width: Some(260.),
         detail_width: Some(512.5),
+        language: Some(Language::Korean),
         window: WindowSize::Maximized,
     };
 
@@ -32,6 +34,7 @@ fn every_window_size_loads_again() {
         let layout = Layout {
             side_width: Some(260.),
             detail_width: None,
+            language: Some(Language::English),
             window,
         };
 
@@ -61,6 +64,7 @@ fn one_width_alone_from_a_file_without_a_window_size_is_kept() {
     let layout = Layout {
         side_width: None,
         detail_width: Some(500.),
+        language: None,
         window: WindowSize::Maximized,
     };
     assert_eq!(Layout::load(&file), layout);
