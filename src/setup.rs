@@ -131,8 +131,8 @@ impl Setup {
         })
     }
 
-    /// Opens a terminal window that runs the script, without waiting for it to finish.
-    /// `directory` is where the script is written.
+    /// Opens a terminal window that runs the script. Waits for it to finish only on Windows, where
+    /// the window closes on what `ssh` itself says. `directory` is where the script is written.
     pub fn open(&self, directory: &Path) -> io::Result<()> {
         let platform = Platform::current();
         let file = self.script(platform, directory);
@@ -147,15 +147,26 @@ impl Setup {
         #[cfg(windows)]
         std::os::windows::process::CommandExt::creation_flags(&mut command, CREATE_NEW_CONSOLE);
         let mut child = command.spawn()?;
-        // `open` returns at once, and says whether there was a terminal to open the file.
-        if platform == Platform::MacOs {
-            let status = child.wait()?;
-            if !status.success() {
-                return Err(io::Error::other(format!("open: {status}")));
+        match platform {
+            // `open` returns at once, and says whether there was a terminal to open the file.
+            Platform::MacOs => {
+                let status = child.wait()?;
+                if !status.success() {
+                    return Err(io::Error::other(format!("open: {status}")));
+                }
             }
-        } else {
             // A terminal may run as long as its window is open.
-            thread::spawn(move || child.wait());
+            Platform::Linux => {
+                thread::spawn(move || child.wait());
+            }
+            Platform::Windows => {
+                if child.wait()?.code() == Some(255) {
+                    let host = self.host.as_deref().unwrap_or_default();
+                    return Err(io::Error::other(format!(
+                        "SSH 접속에 실패했습니다. 터미널에서 `ssh {host}`로 접속되는지 확인하세요."
+                    )));
+                }
+            }
         }
         Ok(())
     }

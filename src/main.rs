@@ -213,7 +213,7 @@ struct Taskfactory {
     page_load: Option<Task<()>>,
     /// Why the last page, search or file failed.
     page_error: Option<refresh::Error>,
-    /// Why the terminal of the `Setup` did not open.
+    /// Why the terminal of the `Setup` did not open, or could not reach its host.
     setup_error: Option<String>,
     /// Of the search on its way. Replacing it cancels the older one.
     search_load: Option<Task<()>>,
@@ -427,7 +427,7 @@ impl Taskfactory {
             };
             // Fails only once the window is gone.
             let _ = this.update(cx, |this, cx| {
-                this.setup_error = Some(format!("터미널을 열 수 없습니다.\n{error}"));
+                this.setup_error = Some(format!("설정을 마치지 못했습니다.\n{error}"));
                 cx.notify();
             });
         })
