@@ -8,7 +8,7 @@ on:
   push:
     branches: [develop, release]
   pull_request:
-  workflow_dispatch: # a full build of any branch, e.g. for a Windows exe
+  workflow_dispatch: # a Windows and Linux build of any branch, e.g. for a Windows exe
 
 permissions:
   contents: read
@@ -33,6 +33,34 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
 
+  # A branch reads the caches of its own and of `develop`, not those of `release`. So `develop`
+  # keeps one for the work branches, compiled only when the dependencies changed.
+  cache:
+    needs: tickets
+    if: github.ref == 'refs/heads/develop'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-22.04]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup toolchain install # the version named in rust-toolchain.toml
+      - uses: Swatinem/rust-cache@v2
+        id: cache
+        with:
+          shared-key: release-tests
+          lookup-only: true
+      - if: steps.cache.outputs.cache-hit != 'true' && runner.os == 'Linux'
+        run: | # GPUI's libraries
+          sudo apt-get update
+          sudo apt-get install -y libfontconfig-dev libfreetype-dev libxkbcommon-dev \
+            libxkbcommon-x11-dev libxcb1-dev
+      - if: steps.cache.outputs.cache-hit != 'true'
+        run: cargo test --release --locked --no-run
+        env:
+          TASK_EXE: ${{ github.workspace }}/Cargo.toml # any file: this app is thrown away
+
   build:
     needs: tickets
     if: >-
@@ -42,16 +70,22 @@ jobs:
       fail-fast: false
       matrix:
         # The oldest Ubuntu the runners offer, for a binary that runs on older glibc.
-        os: [macos-latest, windows-latest, ubuntu-22.04]
+        # A work branch leaves out macOS: its runners are scarce, and the tests run on a Mac
+        # before a merge.
+        os: >-
+          ${{ fromJSON(github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/release'
+          && '["windows-latest", "ubuntu-22.04"]'
+          || '["macos-latest", "windows-latest", "ubuntu-22.04"]') }}
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
       - run: rustup toolchain install # the version named in rust-toolchain.toml
       - uses: Swatinem/rust-cache@v2
         with:
-          # A cache is not saved again on an exact hit, so change this key when
-          # the cargo command below starts building something else.
-          key: release-tests
+          # Shared with the job `cache` and the workflows of work branches. A cache is not saved
+          # again on an exact hit, so change this key when the cargo command below starts
+          # building something else.
+          shared-key: release-tests
       - if: runner.os == 'macOS'
         run: brew install task # the tests run the real `task`
       - if: runner.os == 'Linux'
