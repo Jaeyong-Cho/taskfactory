@@ -105,8 +105,19 @@ const COLUMNS: [TableColumn; 9] = [
     TableColumn {
         key: "tags",
         name: "태그",
-        width: 105.,
-        cell: |task, _| task.summary.tags.join(", ").into_any_element(),
+        width: 160.,
+        cell: |task, _| {
+            h_flex()
+                .h_full()
+                .gap_1()
+                .children(
+                    task.summary
+                        .tags
+                        .iter()
+                        .map(|tag| theme::TagBadge::new(tag)),
+                )
+                .into_any_element()
+        },
     },
     TableColumn {
         key: "priority",
