@@ -18,8 +18,17 @@ use taskfactory::stats::{Bucket, Period, format_duration, tick_step};
 
 use crate::theme;
 
-/// The most that fit under a chart in half the default window without overlapping.
+/// The most bars labeled under a chart, however wide.
 const MAX_LABELS: usize = 8;
+
+/// The room a label takes, such as `12/27`, with a gap to the next.
+const LABEL_WIDTH: f32 = 32.;
+
+/// The room left of a plot for the longest value label, such as `1일 16시간`.
+const VALUE_LABEL_WIDTH: f32 = 56.;
+
+/// Fits the view picker. In less room, the charts stack.
+const MIN_CHART_WIDTH: f32 = 140.;
 
 /// What the bars of the Task counts show.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -81,9 +90,14 @@ const MAX_BAR_WIDTH: f32 = 30.;
 /// The steps between the ticks of a value axis.
 const TICK_STEPS: usize = 4;
 
-/// Every how many bars one is labeled, counted back from the last.
-fn label_stride(bars: usize) -> usize {
-    bars.div_ceil(MAX_LABELS)
+/// Every how many bars one is labeled under a chart of `width`, so that the labels do not overlap.
+/// Divides `bars`, so that the last one is labeled.
+fn label_stride(bars: usize, width: Pixels) -> usize {
+    let fitting = ((width.as_f32() - VALUE_LABEL_WIDTH) / LABEL_WIDTH) as usize;
+    let most = fitting.clamp(1, MAX_LABELS);
+    (1..bars)
+        .find(|stride| bars.is_multiple_of(*stride) && bars / stride <= most)
+        .unwrap_or(bars)
 }
 
 fn chart(
@@ -92,23 +106,27 @@ fn chart(
     weeks: &[Bucket],
     value: impl Fn(&Bucket) -> f64 + 'static,
 ) -> impl IntoElement {
+    let (id, weeks) = (title.to_owned(), weeks.to_vec());
     v_flex()
         .flex_1()
-        .min_w_0()
+        .min_w(px(MIN_CHART_WIDTH))
         .gap_1()
         .child(div().font_semibold().child(title.to_owned()))
         .child(
-            div().h(px(CHART_HEIGHT)).child(
-                BarChart::new(weeks.to_vec())
-                    .id(title.to_owned())
-                    .band(move |w| period.label(w.start))
-                    .value(value)
-                    .fill(|_, _, _, _| rgb(theme::COMPLETED))
-                    .tick_margin(label_stride(weeks.len()))
-                    .value_axis(true)
-                    .value_tick_format(format_hours)
-                    .tooltip_value(|_, hours| format_hours(hours).into()),
-            ),
+            div()
+                .h(px(CHART_HEIGHT))
+                .child(container_query(move |size, _, _| {
+                    let stride = label_stride(weeks.len(), size.width);
+                    BarChart::new(weeks)
+                        .id(id)
+                        .band(move |w| period.label(w.start))
+                        .value(value)
+                        .fill(|_, _, _, _| rgb(theme::COMPLETED))
+                        .tick_margin(stride)
+                        .value_axis(true)
+                        .value_tick_format(format_hours)
+                        .tooltip_value(|_, hours| format_hours(hours).into())
+                })),
         )
 }
 
@@ -152,7 +170,7 @@ fn axes(period: Period, weeks: &[Bucket], step: usize) -> impl IntoElement {
             let labels = weeks
                 .iter()
                 .rev()
-                .step_by(label_stride(weeks.len()))
+                .step_by(label_stride(weeks.len(), bounds.size.width))
                 .filter_map(|w| {
                     let center = scale.tick(&w.start)? + scale.band_width() / 2.;
                     let at = point(px(center), px(PLOT_BOTTOM + TEXT_GAP));
@@ -179,7 +197,8 @@ fn counts(
     let step = tick_step(max, TICK_STEPS);
     let top = (step * TICK_STEPS) as f32;
     let legend = h_flex()
-        .gap_3()
+        .flex_wrap()
+        .gap_x_3()
         .text_sm()
         .children(series.iter().map(|(name, color, _)| {
             h_flex()
@@ -260,9 +279,16 @@ fn counts(
     });
     v_flex()
         .flex_1()
-        .min_w_0()
+        .min_w(px(MIN_CHART_WIDTH))
         .gap_1()
-        .child(h_flex().gap_4().child(picker).child(legend))
+        .child(
+            h_flex()
+                .flex_wrap()
+                .gap_x_4()
+                .gap_y_1()
+                .child(picker)
+                .child(legend),
+        )
         .child(
             div()
                 .relative()
@@ -304,6 +330,7 @@ pub fn panel(
         .child(period_picker)
         .child(
             h_flex()
+                .flex_wrap()
                 // The view picker is taller than the title beside it.
                 .items_end()
                 .gap_4()
