@@ -16,8 +16,8 @@ use gpui_kit::*;
 use taskfactory::change::{Change, Unseen};
 use taskfactory::language::tr;
 
-/// The bell, with a red dot while a Change is Unseen.
-pub fn button(unseen: &Rc<Vec<Unseen>>, cx: &Context<Taskfactory>) -> Div {
+/// The bell, with a red dot while a Change is Unseen. Its list is `open` or closed.
+pub fn button(unseen: &Rc<Vec<Unseen>>, open: bool, cx: &Context<Taskfactory>) -> Div {
     let button = Button::new("bell")
         .ghost()
         .small()
@@ -27,6 +27,11 @@ pub fn button(unseen: &Rc<Vec<Unseen>>, cx: &Context<Taskfactory>) -> Div {
     let (this, unseen) = (cx.weak_entity(), unseen.clone());
     let popover = Popover::new("changes")
         .anchor(Anchor::TopRight)
+        .open(open)
+        .on_open_change(cx.listener(|this, open, _, cx| {
+            this.bell_open = *open;
+            cx.notify();
+        }))
         .trigger(button)
         .content(move |_, _, cx| list(&unseen, this.clone(), cx));
     div().relative().occlude().child(popover).children(dot)
