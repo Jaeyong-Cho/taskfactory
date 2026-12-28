@@ -20,6 +20,12 @@ The app checks every 5 seconds whether the tasks have changed, and refreshes whe
 
 A click on an image or a link to a file in an annotation shows it in a panel over the app: an image, or the text of a text file of up to 1 MiB. The text is syntax highlighted by the file extension. A Markdown file (`.md` or `.markdown`) is shown rendered, and the button in the title switches to its source and back. To close the panel, press Esc, click its close button or click outside it. The button beside the close button opens the file in the default app instead. Other files, such as PDFs, open in the default app right away.
 
+## Activity
+
+Under **Activity** in the side panel, pick a row to show the tasks worked on or completed today, this week (from Monday) or this month, in local time. Click it again to clear it. The number beside a row counts all such tasks. While a row is picked, the completed tasks among them show even if completed tasks are hidden.
+
+A task counts as worked on when it was completed in that span, or is active now. Taskwarrior erases a task's start time when you stop or complete it, so a task that you started and stopped again is not listed.
+
 ## Language
 
 The app is in English or Korean. It starts in Korean when the language of your system is Korean, and in English otherwise. To switch, press the language button beside the refresh button. The app remembers your choice.

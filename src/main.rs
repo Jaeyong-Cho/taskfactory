@@ -14,7 +14,7 @@ use std::mem;
 use std::path::PathBuf;
 use std::time::Duration;
 
-use chrono::{DateTime, Local};
+use chrono::{DateTime, Local, NaiveDate};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
     ActiveTheme as _, Disableable as _, Icon, Selectable as _, SelectionKey, Sizable as _,
@@ -27,7 +27,7 @@ use gpui_kit::component::{
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use taskfactory::filter::Filter;
+use taskfactory::filter::{Activity, Filter};
 use taskfactory::language::{Language, tr};
 use taskfactory::layout::{Layout, WindowSize};
 use taskfactory::preview;
@@ -213,7 +213,10 @@ struct Taskfactory {
     /// The projects and tags of the `State` to pick from, with their Task counts.
     projects: Vec<(String, usize)>,
     tags: Vec<(String, usize)>,
-    /// The unfolded folders of the side panel, by key. All but the machines start folded.
+    /// The number of the `State`'s Tasks under each of `Activity::ALL`.
+    activities: [usize; 6],
+    /// The unfolded folders of the side panel, by key. All but the machines and the activity
+    /// start folded.
     unfolded: HashSet<String>,
     side_open: bool,
     /// Selecting a Task opens the detail panel. It shows only while the table has that Task.
@@ -227,6 +230,8 @@ struct Taskfactory {
     search: Entity<InputState>,
     /// The UUIDs of the Tasks the `Filter` shows, in order.
     rows: Vec<String>,
+    /// The date on which `rows` and the counts were last listed.
+    listed_on: NaiveDate,
     /// The page of `rows` that is asked for, from 0.
     page: usize,
     /// Whether the table is to show the asked page from its top when it arrives.
@@ -306,7 +311,8 @@ impl Taskfactory {
             stats_view: graphs::View::Total,
             projects: Vec::new(),
             tags: Vec::new(),
-            unfolded: HashSet::from(["machines".to_owned()]),
+            activities: [0; 6],
+            unfolded: HashSet::from(["machines".to_owned(), "activity".to_owned()]),
             side_open: true,
             detail: detail::View::Closed,
             layout,
@@ -314,6 +320,7 @@ impl Taskfactory {
             table,
             search,
             rows: Vec::new(),
+            listed_on: Local::now().date_naive(),
             page: 0,
             turned: false,
             selecting: None,
@@ -376,13 +383,21 @@ impl Taskfactory {
             }
         })
         .detach();
-        // Active Tasks' elapsed time moves on between refreshes.
+        // Active Tasks' elapsed time moves on between refreshes, and at midnight so do the
+        // activities' spans.
         cx.spawn(async move |this, cx| {
             loop {
                 cx.background_executor()
                     .timer(Duration::from_secs(30))
                     .await;
-                if this.update(cx, |_, cx| cx.notify()).is_err() {
+                let tick = this.update(cx, |this, cx| {
+                    if this.listed_on == Local::now().date_naive() {
+                        cx.notify();
+                    } else {
+                        this.show_rows(cx);
+                    }
+                });
+                if tick.is_err() {
                     break;
                 }
             }
@@ -695,7 +710,7 @@ impl Taskfactory {
         let Some(task) = self.state.summaries.iter().find(|task| task.uuid == uuid) else {
             return;
         };
-        let cleared = !self.filter.shows(task);
+        let cleared = !self.filter.shows(task, Local::now());
         if cleared {
             self.filter = Filter {
                 // Opening an open Task does not bring the completed ones back.
@@ -766,16 +781,22 @@ impl Taskfactory {
         }
     }
 
-    /// Lists the projects, tags and rows that the `State` and the `Filter` give.
+    /// Lists the activity counts, projects, tags and rows that the `State` and the `Filter` give.
     fn list_rows(&mut self) {
-        self.projects = self.filter.projects(&self.state.summaries);
-        self.tags = self.filter.tags(&self.state.summaries);
+        let now = Local::now();
+        self.listed_on = now.date_naive();
+        self.activities = Activity::ALL.map(|activity| {
+            let summaries = self.state.summaries.iter();
+            summaries.filter(|task| activity.holds(task, now)).count()
+        });
+        self.projects = self.filter.projects(&self.state.summaries, now);
+        self.tags = self.filter.tags(&self.state.summaries, now);
         self.filter.prune(&self.projects, &self.tags);
         self.rows = self
             .state
             .summaries
             .iter()
-            .filter(|task| self.filter.shows(task))
+            .filter(|task| self.filter.shows(task, now))
             .map(|task| task.uuid.clone())
             .collect();
     }
@@ -983,13 +1004,14 @@ impl Render for Taskfactory {
         let summaries = &self.state.summaries;
         let completed = summaries.iter().filter(|t| t.completed()).count();
         // Takes the table's place, saying why it is empty.
-        let placeholder = (empty
-            && self.state.refreshed_at.is_some()
-            && self.state.error.is_none())
-        .then(|| {
-            let filter = &self.filter;
-            let (icon, text) =
-                if !filter.search.is_empty() || filter.project.is_some() || filter.tag.is_some() {
+        let placeholder =
+            (empty && self.state.refreshed_at.is_some() && self.state.error.is_none()).then(|| {
+                let filter = &self.filter;
+                let narrowed = !filter.search.is_empty()
+                    || filter.project.is_some()
+                    || filter.tag.is_some()
+                    || filter.activity.is_some();
+                let (icon, text) = if narrowed {
                     (
                         IconName::Search,
                         tr("No tasks match.", "조건에 맞는 Task가 없습니다."),
@@ -1005,17 +1027,19 @@ impl Render for Taskfactory {
                         tr("There are no tasks yet.", "아직 Task가 없습니다."),
                     )
                 };
-            v_flex()
-                .flex_1()
-                .items_center()
-                .justify_center()
-                .gap_2()
-                .text_sm()
-                .text_color(cx.theme().muted_foreground)
-                .child(Icon::new(icon).size_8())
-                .child(text)
-        });
-        let hiding = self.filter.hide_completed;
+                v_flex()
+                    .flex_1()
+                    .items_center()
+                    .justify_center()
+                    .gap_2()
+                    .text_sm()
+                    .text_color(cx.theme().muted_foreground)
+                    .child(Icon::new(icon).size_8())
+                    .child(text)
+            });
+        // An activity decides by itself whether completed Tasks show.
+        let by_activity = self.filter.activity.is_some();
+        let hiding = self.filter.hide_completed && !by_activity;
         let searching = !self.search.read(cx).value().is_empty()
             || self.search.focus_handle(cx).is_focused(window);
         let loading = self.refresh_load.is_some()
@@ -1064,7 +1088,7 @@ impl Render for Taskfactory {
                         IconName::Eye
                     })
                     .selected(hiding)
-                    .disabled(completed == 0)
+                    .disabled(completed == 0 || by_activity)
                     .tooltip(if hiding {
                         tr(
                             format!("Show completed tasks ({completed})"),

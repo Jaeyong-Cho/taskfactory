@@ -1,5 +1,5 @@
-//! The panel that lists the machines to attach to and the projects and tags to narrow the table
-//! to, drawn like Zed's file tree.
+//! The panel that lists the machines to attach to and the activities, projects and tags to narrow
+//! the table to, drawn like Zed's file tree.
 
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
@@ -9,6 +9,7 @@ use gpui_kit::component::{
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
+use taskfactory::filter::Activity;
 use taskfactory::language::tr;
 use taskfactory::refresh::THIS_COMPUTER;
 
@@ -91,15 +92,48 @@ pub fn panel(
             IconName::Inbox,
             tr("All", "전체"),
             total,
-            filter.project.is_none() && filter.tag.is_none(),
+            filter.project.is_none() && filter.tag.is_none() && filter.activity.is_none(),
             cx,
         )
         .on_click(cx.listener(|this, _, _, cx| {
             this.filter.project = None;
             this.filter.tag = None;
+            this.filter.activity = None;
             this.filter_changed(cx);
         })),
     );
+
+    if !this.state.summaries.is_empty() {
+        let open = this.unfolded.contains("activity");
+        rows.push(heading("activity", tr("Activity", "활동"), open, cx));
+        for (activity, count) in Activity::ALL
+            .into_iter()
+            .zip(this.activities)
+            .take_while(|_| open)
+        {
+            let selected = filter.activity == Some(activity);
+            let icon = match activity {
+                Activity::WorkedOn(_) => IconName::CirclePlay,
+                Activity::Completed(_) => IconName::CircleCheck,
+            };
+            rows.push(
+                row(
+                    format!("activity:{activity:?}"),
+                    1,
+                    None,
+                    icon,
+                    activity.name(),
+                    count,
+                    selected,
+                    cx,
+                )
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.filter.activity = (!selected).then_some(activity);
+                    this.filter_changed(cx);
+                })),
+            );
+        }
+    }
 
     if !this.projects.is_empty() {
         let open = this.unfolded.contains("projects");
