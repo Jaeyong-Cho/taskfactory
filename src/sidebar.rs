@@ -9,6 +9,7 @@ use gpui_kit::component::{
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
+use taskfactory::change;
 use taskfactory::filter::Activity;
 use taskfactory::language::tr;
 use taskfactory::refresh::THIS_COMPUTER;
@@ -142,7 +143,7 @@ pub fn panel(
             && this
                 .projects
                 .iter()
-                .any(|(name, _)| this.unseen.iter().any(|task| task.under(name)));
+                .any(|(name, _)| change::any_under(&this.unseen, name));
         let dot = marked.then(|| theme::red_dot(cx));
         rows.push(heading("projects", tr("Projects", "프로젝트"), open, cx).children(dot));
         let mut hidden: Option<&str> = None;
@@ -178,11 +179,7 @@ pub fn panel(
                 None => IconName::Dot,
             };
             let depth = name.matches('.').count() + 1;
-            let dot = this
-                .unseen
-                .iter()
-                .any(|task| task.under(name))
-                .then(|| theme::red_dot(cx));
+            let dot = change::any_under(&this.unseen, name).then(|| theme::red_dot(cx));
             let name = name.clone();
             rows.push(
                 row(key, depth, fold, icon, label, *count, selected, cx)

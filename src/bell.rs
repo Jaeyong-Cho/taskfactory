@@ -13,11 +13,11 @@ use gpui_kit::component::{
     v_flex,
 };
 use gpui_kit::*;
-use taskfactory::change::{Change, Unseen};
+use taskfactory::change::{Change, UnseenTask};
 use taskfactory::language::tr;
 
 /// The bell, with a red dot while a Change is Unseen. Its list is `open` or closed.
-pub fn button(unseen: &Rc<Vec<Unseen>>, open: bool, cx: &Context<Taskfactory>) -> Div {
+pub fn button(unseen: &Rc<Vec<UnseenTask>>, open: bool, cx: &Context<Taskfactory>) -> Div {
     let button = Button::new("bell")
         .ghost()
         .small()
@@ -37,7 +37,11 @@ pub fn button(unseen: &Rc<Vec<Unseen>>, open: bool, cx: &Context<Taskfactory>) -
     div().relative().occlude().child(popover).children(dot)
 }
 
-fn list(unseen: &[Unseen], this: WeakEntity<Taskfactory>, cx: &mut Context<PopoverState>) -> Div {
+fn list(
+    unseen: &[UnseenTask],
+    this: WeakEntity<Taskfactory>,
+    cx: &mut Context<PopoverState>,
+) -> Div {
     let popover = cx.entity();
     let muted = cx.theme().muted_foreground;
     let target = this.clone();
@@ -101,7 +105,7 @@ fn list(unseen: &[Unseen], this: WeakEntity<Taskfactory>, cx: &mut Context<Popov
             div()
                 .p_2()
                 .text_color(muted)
-                .child(tr("Nothing new.", "새로운 변화가 없습니다."))
+                .child(tr("No unseen changes.", "확인하지 않은 변화가 없습니다."))
                 .into_any_element()
         } else {
             list.into_any_element()

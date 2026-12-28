@@ -36,7 +36,7 @@ pub struct Snapshot {
 }
 
 impl Snapshot {
-    fn open(&self) -> bool {
+    fn is_open(&self) -> bool {
         !matches!(self.status, Status::Completed | Status::Deleted)
     }
 }
@@ -87,9 +87,9 @@ impl Change {
     }
 }
 
-/// The Unseen Changes of one Task.
+/// A Task with its Unseen Changes.
 #[derive(Clone, Debug)]
-pub struct Unseen {
+pub struct UnseenTask {
     pub uuid: String,
     pub title: String,
     pub project: String,
@@ -100,11 +100,21 @@ pub struct Unseen {
     pub deleted: bool,
 }
 
-impl Unseen {
+impl UnseenTask {
     /// Whether the Task is in the project or under it.
     pub fn under(&self, project: &str) -> bool {
         within(&self.project, project)
     }
+}
+
+/// The one of `uuid` among `unseen`.
+pub fn find<'a>(unseen: &'a [UnseenTask], uuid: &str) -> Option<&'a UnseenTask> {
+    unseen.iter().find(|task| task.uuid == uuid)
+}
+
+/// Whether any of `unseen` is in the project or under it.
+pub fn any_under(unseen: &[UnseenTask], project: &str) -> bool {
+    unseen.iter().any(|task| task.under(project))
 }
 
 /// The record of each machine by name, as the file keeps them.
@@ -149,9 +159,9 @@ impl Seen {
     }
 
     /// The Tasks among `now` that differ from how they were seen, the latest changed first.
-    pub fn unseen(&self, now: &Tasks) -> Vec<Unseen> {
+    pub fn unseen(&self, now: &Tasks) -> Vec<UnseenTask> {
         let gone = self.0.keys().filter(|uuid| !now.contains_key(*uuid));
-        let mut unseen: Vec<Unseen> = now
+        let mut unseen: Vec<UnseenTask> = now
             .keys()
             .chain(gone)
             .filter_map(|uuid| {
@@ -159,7 +169,7 @@ impl Seen {
                 let changes = changes(seen, now);
                 let task = now.or(seen)?;
                 let at = now.and_then(|now| changes.iter().filter_map(|c| c.time(seen, now)).max());
-                (!changes.is_empty()).then(|| Unseen {
+                (!changes.is_empty()).then(|| UnseenTask {
                     uuid: uuid.clone(),
                     title: task.title.clone(),
                     project: task.project.clone(),
@@ -230,14 +240,39 @@ impl Record {
     }
 }
 
-/// The `Alert::tag` of one that is about several Tasks.
-pub const SEVERAL: &str = "several";
+/// What a system alert is about.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Target {
+    /// The Task of this UUID.
+    Task(String),
+    Several,
+}
+
+/// Not a UUID.
+const SEVERAL: &str = "several";
+
+impl Target {
+    /// The tag to post the alert with.
+    pub fn tag(self) -> String {
+        match self {
+            Self::Task(uuid) => uuid,
+            Self::Several => SEVERAL.to_owned(),
+        }
+    }
+
+    /// What the alert posted with `tag` is about.
+    pub fn from_tag(tag: &str) -> Self {
+        match tag {
+            SEVERAL => Self::Several,
+            uuid => Self::Task(uuid.to_owned()),
+        }
+    }
+}
 
 /// What a system alert says.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Alert {
-    /// The UUID of the Task, or `SEVERAL`.
-    pub tag: String,
+    pub target: Target,
     pub title: String,
     pub body: String,
 }
@@ -254,7 +289,7 @@ pub fn alert(previous: &State, now: &State, shown: Option<&str>) -> Option<Alert
     if changed.len() > 1 {
         let count = changed.len();
         return Some(Alert {
-            tag: SEVERAL.to_owned(),
+            target: Target::Several,
             title: tr(
                 format!("{count} tasks changed"),
                 format!("Task {count}개가 변경됨"),
@@ -265,7 +300,7 @@ pub fn alert(previous: &State, now: &State, shown: Option<&str>) -> Option<Alert
     let task = changed.pop()?;
     let changes: Vec<String> = task.changes.into_iter().map(Change::label).collect();
     Some(Alert {
-        tag: task.uuid,
+        target: Target::Task(task.uuid),
         title: task.title,
         body: changes.join(", "),
     })
@@ -294,7 +329,7 @@ pub(crate) fn carry_times(previous: &Tasks, now: &mut Tasks) {
 /// What happened to a Task between these two reads of it. `None` is a read without it.
 fn changes(seen: Option<&Snapshot>, now: Option<&Snapshot>) -> Vec<Change> {
     let Some(now) = now else {
-        // Purging a deleted Task is nothing new.
+        // Purging a deleted Task is not a Change.
         return match seen {
             Some(seen) if seen.status != Status::Deleted => vec![Change::Deleted],
             _ => Vec::new(),
@@ -305,10 +340,10 @@ fn changes(seen: Option<&Snapshot>, now: Option<&Snapshot>) -> Vec<Change> {
         changes.push(Change::Created);
     }
     let started = seen.is_some_and(|seen| seen.start.is_some());
-    if now.open() && now.start.is_some() && !started {
+    if now.is_open() && now.start.is_some() && !started {
         changes.push(Change::Started);
     }
-    if now.open() && now.start.is_none() && started && seen.is_some_and(Snapshot::open) {
+    if now.is_open() && now.start.is_none() && started && seen.is_some_and(Snapshot::is_open) {
         changes.push(Change::Stopped);
     }
     let added = added(seen, now).count();

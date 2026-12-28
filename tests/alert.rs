@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use chrono::Local;
-use taskfactory::change::{Alert, SEVERAL, Snapshot, alert};
+use taskfactory::change::{Alert, Snapshot, Target, alert};
 use taskfactory::language::Language;
 use taskfactory::refresh::{State, Status};
 
@@ -39,9 +39,13 @@ fn started(title: &str) -> Snapshot {
     }
 }
 
-fn said(tag: &str, title: &str, body: &str) -> Option<Alert> {
+fn a() -> Target {
+    Target::Task("a".to_owned())
+}
+
+fn said(target: Target, title: &str, body: &str) -> Option<Alert> {
     Some(Alert {
-        tag: tag.to_owned(),
+        target,
         title: title.to_owned(),
         body: body.to_owned(),
     })
@@ -54,16 +58,16 @@ fn one_alert_tells_one_task_by_name_and_several_by_their_number() {
     let one = read(&[("a", started("Write")), ("b", task("Read"))]);
     let both = read(&[("a", started("Write")), ("b", started("Read"))]);
 
-    assert_eq!(alert(&before, &one, None), said("a", "Write", "started"));
+    assert_eq!(alert(&before, &one, None), said(a(), "Write", "started"));
     assert_eq!(
         alert(&before, &both, None),
-        said(SEVERAL, "2 tasks changed", "")
+        said(Target::Several, "2 tasks changed", "")
     );
     Language::Korean.select();
-    assert_eq!(alert(&before, &one, None), said("a", "Write", "시작"));
+    assert_eq!(alert(&before, &one, None), said(a(), "Write", "시작"));
     assert_eq!(
         alert(&before, &both, None),
-        said(SEVERAL, "Task 2개가 변경됨", "")
+        said(Target::Several, "Task 2개가 변경됨", "")
     );
     Language::English.select();
 }
@@ -95,5 +99,14 @@ fn the_task_the_user_is_looking_at_is_left_out() {
     let both = read(&[("a", started("Write")), ("b", started("Read"))]);
 
     assert_eq!(alert(&before, &one, Some("a")), None);
-    assert_eq!(alert(&before, &both, Some("a")).unwrap().tag, "b");
+    assert_eq!(
+        alert(&before, &both, Some("a")).unwrap().target,
+        Target::Task("b".to_owned())
+    );
+}
+
+#[test]
+fn a_posted_tag_tells_again_what_the_alert_is_about() {
+    assert_eq!(Target::from_tag(&a().tag()), a());
+    assert_eq!(Target::from_tag(&Target::Several.tag()), Target::Several);
 }

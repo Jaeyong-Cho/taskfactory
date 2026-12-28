@@ -3,7 +3,7 @@
 use std::path::PathBuf;
 use std::rc::Rc;
 
-use crate::{Taskfactory, detail, layout_file};
+use crate::{Taskfactory, layout_file};
 use gpui_kit::*;
 use taskfactory::change::{Record, Seen};
 
@@ -73,13 +73,7 @@ impl Taskfactory {
 
     /// The UUID of the Task that the detail panel shows, if it shows one.
     pub fn shown(&self, cx: &App) -> Option<String> {
-        let table = self.table.read(cx);
-        let selected = table
-            .selected_row()
-            .filter(|_| self.detail != detail::View::Closed)
-            .and_then(|row| table.delegate().tasks.get(row));
-        let task = self.peeked.as_ref().or(selected)?;
-        Some(task.summary.uuid.clone())
+        Some(self.detailed(cx)?.summary.uuid.clone())
     }
 
     /// Acknowledges what the user sees in the detail panel of a window that is `active`, and

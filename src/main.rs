@@ -30,7 +30,7 @@ use gpui_kit::component::{
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use taskfactory::change::{self, Alert, Record, Unseen};
+use taskfactory::change::{self, Alert, Record, Target, UnseenTask};
 use taskfactory::filter::{Activity, Filter};
 use taskfactory::language::{Language, tr};
 use taskfactory::layout::{Layout, WindowSize};
@@ -149,7 +149,7 @@ struct TaskRows {
     /// The column widths the user has set; empty until a column is resized.
     widths: Vec<Pixels>,
     /// The Unseen Changes, whose Tasks' rows get a red dot.
-    unseen: Rc<Vec<Unseen>>,
+    unseen: Rc<Vec<UnseenTask>>,
 }
 
 impl TableDelegate for TaskRows {
@@ -190,8 +190,7 @@ impl TableDelegate for TaskRows {
     ) -> impl IntoElement {
         let (column, task) = (&COLUMNS[col], &self.tasks[row]);
         let cell = (column.cell)(task, Local::now());
-        let unseen = || self.unseen.iter().any(|u| u.uuid == task.summary.uuid);
-        if column.key != "description" || !unseen() {
+        if column.key != "description" || change::find(&self.unseen, &task.summary.uuid).is_none() {
             return cell;
         }
         h_flex()
@@ -241,7 +240,7 @@ struct Taskfactory {
     /// What the user has seen of the attached machine. `None` until its Tasks are read.
     record: Option<Record>,
     /// How the `State`'s Tasks differ from what was seen.
-    unseen: Rc<Vec<Unseen>>,
+    unseen: Rc<Vec<UnseenTask>>,
     /// Whether the list of the bell is open.
     bell_open: bool,
     /// A Task that the table does not list, such as one outside the Context, shown in the
@@ -307,10 +306,7 @@ impl Taskfactory {
             }
             TableEvent::SelectRow(_) => {
                 this.unpeek();
-                // An open panel stays as it is, such as full when a dependency is followed.
-                if this.detail == detail::View::Closed {
-                    this.detail = detail::View::Beside
-                }
+                this.open_panel();
             }
             _ => {}
         })
@@ -801,7 +797,7 @@ impl Taskfactory {
 
     /// Opens the Task of an Unseen Change. A deleted one cannot be opened, so it is seen.
     fn open_change(&mut self, uuid: &str, window: &mut Window, cx: &mut Context<Self>) {
-        let unseen = self.unseen.iter().find(|task| task.uuid == uuid);
+        let unseen = change::find(&self.unseen, uuid);
         if unseen.is_some_and(|task| task.deleted) {
             self.see(uuid, cx);
         } else if self.state.summaries.iter().any(|task| task.uuid == uuid) {
@@ -826,9 +822,7 @@ impl Taskfactory {
                         if this.peeked.is_some() {
                             this.selecting = None;
                             this.table.update(cx, |table, cx| table.clear_selection(cx));
-                            if this.detail == detail::View::Closed {
-                                this.detail = detail::View::Beside;
-                            }
+                            this.open_panel();
                         }
                     }
                     Err(error) => this.page_error = Some(error),
@@ -843,18 +837,42 @@ impl Taskfactory {
         self.peek_load = None;
     }
 
-    /// Opens what a clicked system alert is about, by its `Alert::tag`.
-    fn open_alerted(&mut self, tag: &str, window: &mut Window, cx: &mut Context<Self>) {
-        if tag != change::SEVERAL {
-            self.open_change(tag, window, cx);
-            return;
+    /// Opens what a clicked system alert is about.
+    fn open_alerted(&mut self, target: Target, window: &mut Window, cx: &mut Context<Self>) {
+        match target {
+            Target::Task(uuid) => self.open_change(&uuid, window, cx),
+            Target::Several => {
+                // A full detail panel covers the bar with the bell.
+                self.uncover_table();
+                self.bell_open = true;
+                cx.notify();
+            }
         }
-        // A full detail panel covers the bar with the bell.
+    }
+
+    /// Opens the detail panel if it is closed. An open one stays as it is, such as full when a
+    /// dependency is followed.
+    fn open_panel(&mut self) {
+        if self.detail == detail::View::Closed {
+            self.detail = detail::View::Beside;
+        }
+    }
+
+    /// Puts a full detail panel beside the table.
+    fn uncover_table(&mut self) {
         if self.detail == detail::View::Full {
             self.detail = detail::View::Beside;
         }
-        self.bell_open = true;
-        cx.notify();
+    }
+
+    /// The Task that the detail panel shows, if it shows one.
+    fn detailed<'a>(&'a self, cx: &'a App) -> Option<&'a refresh::Task> {
+        let table = self.table.read(cx);
+        let selected = table
+            .selected_row()
+            .filter(|_| self.detail != detail::View::Closed)
+            .and_then(|row| table.delegate().tasks.get(row));
+        self.peeked.as_ref().or(selected)
     }
 
     /// Selects and scrolls to the Task if it is in the table.
@@ -942,9 +960,7 @@ impl Taskfactory {
         self.selecting = None;
         self.unpeek();
         // The rows are what the user now looks for.
-        if self.detail == detail::View::Full {
-            self.detail = detail::View::Beside;
-        }
+        self.uncover_table();
         self.show_rows(cx);
     }
 
@@ -1122,8 +1138,7 @@ impl Render for Taskfactory {
         // Not by the table's Tasks, which are still on their way at first.
         let empty = self.rows.is_empty();
         let selected = table.selected_row().and_then(|row| tasks.get(row));
-        let shown = selected.filter(|_| self.detail != detail::View::Closed);
-        let detailed = self.peeked.as_ref().or(shown);
+        let detailed = self.detailed(cx);
         // The detail panel takes the table's place.
         let full = detailed.is_some() && self.detail == detail::View::Full;
         // Stays when the `Filter` leaves no rows, being the way back.
@@ -1460,7 +1475,7 @@ impl Render for Taskfactory {
 
 fn notify(alert: Alert, cx: &App) {
     cx.show_system_notification(SystemNotification {
-        tag: alert.tag.into(),
+        tag: alert.target.tag().into(),
         title: alert.title.into(),
         body: alert.body.into(),
         actions: Vec::new(),
@@ -1529,7 +1544,9 @@ fn main() {
                     // Fails only once the window is gone.
                     let _ = handle.update(cx, |_, window, cx| {
                         window.activate_window();
-                        target.update(cx, |this, cx| this.open_alerted(&response.tag, window, cx))
+                        target.update(cx, |this, cx| {
+                            this.open_alerted(Target::from_tag(&response.tag), window, cx)
+                        })
                     });
                 });
                 let (target, window) = (view.clone(), window.window_handle());
