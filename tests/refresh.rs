@@ -9,6 +9,7 @@ use std::time::{Duration, Instant};
 
 use chrono::Local;
 use serde_json::Value;
+use taskfactory::change::{Change, Seen};
 use taskfactory::refresh::{
     Config, ErrorKind, PAGE_SIZE, State, Summary, Task, changed, file, find, page, refresh,
 };
@@ -1098,11 +1099,13 @@ fn no_run_exports_without_naming_tasks() {
     assert_eq!(descriptions(&tasks), ["second"]);
     assert!(tasks[0].blocked);
     let log = fs::read_to_string(log).unwrap();
-    let exports: Vec<Vec<&str>> = log
+    let (all, exports): (Vec<Vec<&str>>, Vec<Vec<&str>>) = log
         .lines()
         .map(|line| line.split(' ').collect::<Vec<_>>())
         .filter(|args| args.contains(&"export"))
-        .collect();
+        .partition(|args| args.contains(&"status.any:"));
+    // The refresh reads all Tasks once, saying so, to tell what has changed.
+    assert_eq!(all.len(), 1, "{log}");
     // The page, then its dependency.
     assert_eq!(exports.len(), 2, "{log}");
     for args in exports {
@@ -1242,4 +1245,239 @@ fn says_which_file_could_not_be_read_and_why() {
     fixture.stand_in_for_ssh("echo 'Host key verification failed.' >&2; exit 255");
     let error = file(&fixture.config, "/no/such.png").unwrap_err();
     assert_eq!(error.kind, ErrorKind::HostKey);
+}
+
+/// Each Unseen Change as the title of its Task and what happened to it, the latest first.
+fn unseen(seen: &Seen, state: &State) -> Vec<(String, Vec<Change>)> {
+    let unseen = seen.unseen(&state.tasks).into_iter();
+    unseen.map(|task| (task.title, task.changes)).collect()
+}
+
+fn entry(title: &str, changes: &[Change]) -> (String, Vec<Change>) {
+    (title.to_owned(), changes.to_vec())
+}
+
+#[test]
+fn every_kind_of_change_is_unseen() {
+    let fixture = Fixture::new();
+    for title in ["start", "stop", "done", "delete", "annotate", "due"] {
+        fixture.add(&[title]);
+    }
+    fixture.task(&[&fixture.uuid("stop"), "start"]);
+    let first = fixture.refresh();
+    let seen = Seen::new(&first.tasks);
+    assert_eq!(unseen(&seen, &first), []);
+
+    let uuid = |title| fixture.uuid(title);
+    let (start, stop, done) = (uuid("start"), uuid("stop"), uuid("done"));
+    let (delete, annotate, due) = (uuid("delete"), uuid("annotate"), uuid("due"));
+    fixture.add(&["create"]);
+    fixture.task(&[&start, "start"]);
+    fixture.task(&[&stop, "stop"]);
+    fixture.task(&[&done, "done"]);
+    fixture.task(&[&delete, "delete"]);
+    fixture.task(&[&annotate, "annotate", "one"]);
+    fixture.task(&[&annotate, "annotate", "two"]);
+    fixture.task(&[&due, "modify", "due:2099-01-01"]);
+    let mut listed = unseen(&seen, &refresh(first, &fixture.config));
+
+    listed.sort_by(|a, b| a.0.cmp(&b.0));
+    assert_eq!(
+        listed,
+        [
+            entry("annotate", &[Change::Annotated(2)]),
+            entry("create", &[Change::Created]),
+            entry("delete", &[Change::Deleted]),
+            entry("done", &[Change::Completed]),
+            entry("due", &[Change::Due]),
+            entry("start", &[Change::Started]),
+            entry("stop", &[Change::Stopped]),
+        ]
+    );
+}
+
+#[test]
+fn other_edits_and_a_context_switch_are_not_changes() {
+    let fixture = Fixture::new();
+    fixture.add(&["+a", "edited"]);
+    fixture.add(&["blocker"]);
+    let first = fixture.refresh();
+    let seen = Seen::new(&first.tasks);
+
+    let edited = fixture.uuid("edited");
+    let blocker = format!("depends:{}", fixture.uuid("blocker"));
+    fixture.task(&[
+        &edited,
+        "modify",
+        "+tag",
+        "priority:H",
+        &blocker,
+        "project:p",
+    ]);
+    fixture.task(&["context", "define", "work", "+nothing"]);
+    fixture.task(&["context", "work"]);
+    let state = refresh(first, &fixture.config);
+
+    assert_eq!(state.context.as_deref(), Some("work"));
+    assert_eq!(unseen(&seen, &state), []);
+}
+
+#[test]
+fn a_task_back_as_it_was_last_seen_drops_out() {
+    let fixture = Fixture::new();
+    fixture.add(&["due:2099-01-01", "back"]);
+    let first = fixture.refresh();
+    let seen = Seen::new(&first.tasks);
+    let uuid = fixture.uuid("back");
+
+    fixture.task(&[&uuid, "start"]);
+    fixture.task(&[&uuid, "modify", "due:2099-02-01"]);
+    let changed = refresh(first, &fixture.config);
+    assert_eq!(
+        unseen(&seen, &changed),
+        [entry("back", &[Change::Started, Change::Due])]
+    );
+
+    fixture.task(&[&uuid, "stop"]);
+    fixture.task(&[&uuid, "modify", "due:2099-01-01"]);
+
+    assert_eq!(unseen(&seen, &refresh(changed, &fixture.config)), []);
+}
+
+#[test]
+fn compares_tasks_outside_the_context_and_leaves_the_source_unchanged() {
+    let fixture = Fixture::new();
+    fixture.task(&["context", "define", "a", "+a"]);
+    fixture.task(&["context", "a"]);
+    fixture.add(&["due:yesterday", "recur:daily", "recurring"]);
+    let first = fixture.refresh();
+    let seen = Seen::new(&first.tasks);
+    // Added while the Context would give it the tag.
+    fixture.task(&["rc.context=", "add", "outside"]);
+    let before = database(&fixture);
+
+    let state = refresh(first, &fixture.config);
+
+    assert_eq!(database(&fixture), before);
+    assert_eq!(
+        unseen(&seen, &state),
+        [entry("outside", &[Change::Created])]
+    );
+}
+
+#[test]
+fn the_latest_changed_task_comes_first_and_a_purged_one_keeps_its_title() {
+    let fixture = Fixture::new();
+    fixture.add(&["entry:2026-01-01", "purged"]);
+    fixture.add(&["entry:2026-01-02", "older"]);
+    fixture.add(&["entry:2026-01-03", "newer"]);
+    let seen = Seen::new(&Default::default());
+    let first = fixture.refresh();
+    let titles = |seen: &Seen, state| {
+        let listed = unseen(seen, state).into_iter();
+        listed.map(|(title, _)| title).collect::<Vec<_>>()
+    };
+    assert_eq!(titles(&seen, &first), ["newer", "older", "purged"]);
+
+    let seen = Seen::new(&first.tasks);
+    let purged = fixture.uuid("purged");
+    fixture.task(&[&purged, "delete"]);
+    fixture.task(&[&purged, "purge"]);
+    let state = refresh(first, &fixture.config);
+
+    assert_eq!(unseen(&seen, &state), [entry("purged", &[Change::Deleted])]);
+    let gone = &seen.unseen(&state.tasks)[0];
+    assert!(gone.deleted);
+    // When it went is not known.
+    assert_eq!(gone.at, None);
+}
+
+#[test]
+fn an_edit_that_is_not_a_change_moves_neither_the_line_nor_its_time() {
+    let fixture = Fixture::new();
+    fixture.add(&["entry:2026-01-01", "modified:2026-01-01", "old"]);
+    fixture.add(&["entry:2026-01-01", "modified:2026-01-01", "stopped"]);
+    fixture.task(&[&fixture.uuid("stopped"), "start"]);
+    let first = fixture.refresh();
+    let seen = Seen::new(&first.tasks);
+    fixture.task(&[&fixture.uuid("old"), "annotate", "note"]);
+    fixture.task(&[&fixture.uuid("stopped"), "stop"]);
+    let changed = refresh(first, &fixture.config);
+    let listed = |state: &State| {
+        let unseen = seen.unseen(&state.tasks).into_iter();
+        unseen.map(|task| (task.title, task.at)).collect::<Vec<_>>()
+    };
+    let before = listed(&changed);
+
+    // `modified` is in whole seconds.
+    std::thread::sleep(Duration::from_millis(1100));
+    for title in ["old", "stopped"] {
+        fixture.task(&[&fixture.uuid(title), "modify", "+tag", "priority:H"]);
+    }
+
+    assert_eq!(listed(&refresh(changed, &fixture.config)), before);
+}
+
+#[test]
+fn a_seen_task_leaves_the_others_unseen_until_all_are_seen() {
+    let fixture = Fixture::new();
+    let first = fixture.refresh();
+    let mut seen = Seen::new(&first.tasks);
+    fixture.add(&["one"]);
+    fixture.add(&["two"]);
+    fixture.add(&["three"]);
+    let state = refresh(first, &fixture.config);
+
+    seen.see(&fixture.uuid("two"), &state.tasks);
+    let mut listed = unseen(&seen, &state);
+    listed.sort_by(|a, b| a.0.cmp(&b.0));
+    assert_eq!(
+        listed,
+        [
+            entry("one", &[Change::Created]),
+            entry("three", &[Change::Created]),
+        ]
+    );
+
+    seen.see_all(&state.tasks);
+    assert_eq!(unseen(&seen, &state), []);
+}
+
+#[test]
+fn an_unseen_task_marks_its_project_and_every_ancestor() {
+    let fixture = Fixture::new();
+    // A Context that leaves the changed Tasks out of the summaries.
+    fixture.task(&["context", "define", "a", "+a"]);
+    fixture.task(&["context", "a"]);
+    let first = fixture.refresh();
+    let seen = Seen::new(&first.tasks);
+    fixture.task(&["rc.context=", "add", "project:home.garden", "deleted"]);
+    let uuid = fixture.uuid("deleted");
+    fixture.task(&["rc.context=", &uuid, "delete"]);
+
+    let unseen = seen.unseen(&refresh(first, &fixture.config).tasks);
+
+    for (project, marked) in [
+        ("home", true),
+        ("home.garden", true),
+        ("home.garden.shed", false),
+        ("hom", false),
+        ("work", false),
+    ] {
+        assert_eq!(unseen[0].under(project), marked, "{project}");
+    }
+}
+
+#[test]
+fn a_state_names_the_machine_that_its_tasks_were_read_from() {
+    let mut fixture = Fixture::new();
+    let first = fixture.refresh();
+    assert_eq!(first.machine, "This computer");
+
+    // The file now lists another machine first, which cannot be reached.
+    fixture.over_ssh("server");
+    fixture.stand_in_for_ssh("exit 255");
+    let failed = refresh(first, &fixture.config);
+
+    assert_eq!(failed.machine, "This computer");
 }

@@ -226,6 +226,11 @@ pub fn app_icon(loading: bool, cx: &App) -> impl IntoElement {
         )
 }
 
+/// Marks what holds an Unseen Change.
+pub fn red_dot(cx: &App) -> Div {
+    div().size(px(6.)).rounded_full().bg(cx.theme().red)
+}
+
 #[cfg(test)]
 mod tests {
     use chrono::{DateTime, Local, TimeDelta, TimeZone as _, Utc};
