@@ -8,13 +8,14 @@ use std::hash::{DefaultHasher, Hash, Hasher as _};
 use std::io::{self, Read};
 use std::path::PathBuf;
 use std::process::{Child, Command, Output, Stdio};
-use std::sync::mpsc;
+use std::sync::{Arc, mpsc};
 use std::thread;
 use std::time::{Duration, Instant};
 
 use chrono::{DateTime, Local, NaiveDateTime};
 use serde::{Deserialize, Deserializer};
 
+use crate::change::{Snapshot, Tasks};
 use crate::language::tr;
 use crate::setup::Setup;
 use crate::ssh_config;
@@ -356,6 +357,8 @@ pub struct State {
     pub refreshed_at: Option<DateTime<Local>>,
     /// The `revision` that `summaries` was read at, or an older one.
     pub revision: u64,
+    /// All Tasks, listed or not, to tell what has changed.
+    pub tasks: Arc<Tasks>,
     /// The names of the machines when the file could last be read.
     pub machines: Vec<String>,
 }
@@ -600,7 +603,7 @@ pub struct Dependency {
     pub status: Status,
 }
 
-#[derive(Clone, Copy, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Status {
     /// Also while waiting, since Taskwarrior 2.6.
@@ -695,7 +698,7 @@ pub fn refresh(mut previous: State, config: &Config) -> State {
     let read = source.and_then(|source| {
         source
             .prepare()
-            .and_then(|()| read(&source))
+            .and_then(|()| read(&source, &previous))
             .inspect_err(|error| setup = source.setup(error.kind))
     });
     match read {
@@ -723,9 +726,33 @@ fn revision(source: &Source) -> Result<u64, Error> {
     Ok(hasher.finish())
 }
 
-fn read(source: &Source) -> Result<State, Error> {
+/// Every Task, listed or not.
+fn snapshots(source: &Source) -> Result<Tasks, Error> {
+    let tasks = export(source, &["status.any:", "export"])?
+        .into_iter()
+        .map(|task| {
+            let snapshot = Snapshot {
+                title: task.description,
+                status: task.summary.status,
+                started: task.summary.start.is_some(),
+                due: task.due,
+                annotations: task.annotations.iter().map(|a| a.entry).collect(),
+                modified: task.modified,
+            };
+            (task.summary.uuid, snapshot)
+        });
+    Ok(tasks.collect())
+}
+
+fn read(source: &Source, previous: &State) -> Result<State, Error> {
     // First, so that a change during the reads below is still found afterwards.
     let revision = revision(source)?;
+    // Exporting every Task is the slowest read, so it waits for a change.
+    let all = if previous.refreshed_at.is_some() && previous.revision == revision {
+        previous.tasks.clone()
+    } else {
+        Arc::new(snapshots(source)?)
+    };
     let context = active_context(source)?;
     let filter = context
         .as_ref()
@@ -750,6 +777,7 @@ fn read(source: &Source) -> Result<State, Error> {
         setup: None,
         refreshed_at: Some(Local::now()),
         revision,
+        tasks: all,
         machines: Vec::new(),
     })
 }

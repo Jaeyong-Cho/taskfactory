@@ -1,0 +1,164 @@
+//! What happened to the Tasks since the user last acknowledged them. Independent of GPUI.
+
+use std::cmp::Reverse;
+use std::collections::HashMap;
+
+use chrono::{DateTime, Local};
+
+use crate::language::tr;
+use crate::refresh::Status;
+
+/// All Tasks of a Source by UUID, whatever the Context.
+pub type Tasks = HashMap<String, Snapshot>;
+
+/// What of a Task tells whether it has changed, and its title.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Snapshot {
+    pub title: String,
+    pub status: Status,
+    pub started: bool,
+    pub due: Option<DateTime<Local>>,
+    /// When each annotation was added.
+    pub annotations: Vec<Option<DateTime<Local>>>,
+    pub modified: Option<DateTime<Local>>,
+}
+
+impl Snapshot {
+    fn open(&self) -> bool {
+        !matches!(self.status, Status::Completed | Status::Deleted)
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Change {
+    Created,
+    Started,
+    Stopped,
+    /// With how many annotations were added.
+    Annotated(usize),
+    Due,
+    Completed,
+    Deleted,
+}
+
+impl Change {
+    /// What happened, in words.
+    pub fn label(self) -> String {
+        let fixed = match self {
+            Self::Created => tr("created", "생성"),
+            Self::Started => tr("started", "시작"),
+            Self::Stopped => tr("stopped", "중지"),
+            Self::Due => tr("due changed", "마감 변경"),
+            Self::Completed => tr("completed", "완료"),
+            Self::Deleted => tr("deleted", "삭제"),
+            Self::Annotated(1) => tr("1 annotation added", "annotation 1개 추가"),
+            Self::Annotated(count) => {
+                return tr(
+                    format!("{count} annotations added"),
+                    format!("annotation {count}개 추가"),
+                );
+            }
+        };
+        fixed.to_owned()
+    }
+}
+
+/// The Unseen Changes of one Task.
+#[derive(Clone, Debug)]
+pub struct Unseen {
+    pub uuid: String,
+    pub title: String,
+    pub changes: Vec<Change>,
+    /// When the Task was last modified.
+    pub at: Option<DateTime<Local>>,
+    /// Whether the Task is deleted or gone, so that it cannot be opened.
+    pub deleted: bool,
+}
+
+/// The Tasks as the user last acknowledged them.
+#[derive(Clone)]
+pub struct Seen(Tasks);
+
+impl Seen {
+    /// Takes all of `tasks` as seen.
+    pub fn new(tasks: &Tasks) -> Self {
+        Self(tasks.clone())
+    }
+
+    /// The Tasks among `now` that differ from how they were seen, the latest modified first.
+    pub fn unseen(&self, now: &Tasks) -> Vec<Unseen> {
+        let gone = self.0.keys().filter(|uuid| !now.contains_key(*uuid));
+        let mut unseen: Vec<Unseen> = now
+            .keys()
+            .chain(gone)
+            .filter_map(|uuid| {
+                let (seen, now) = (self.0.get(uuid), now.get(uuid));
+                let changes = changes(seen, now);
+                let task = now.or(seen)?;
+                (!changes.is_empty()).then(|| Unseen {
+                    uuid: uuid.clone(),
+                    title: task.title.clone(),
+                    changes,
+                    at: task.modified,
+                    deleted: now.is_none_or(|now| now.status == Status::Deleted),
+                })
+            })
+            .collect();
+        unseen.sort_by(|a, b| (Reverse(a.at), &a.uuid).cmp(&(Reverse(b.at), &b.uuid)));
+        unseen
+    }
+
+    /// Acknowledges the Task as it is among `now`.
+    pub fn see(&mut self, uuid: &str, now: &Tasks) {
+        match now.get(uuid) {
+            Some(task) => self.0.insert(uuid.to_owned(), task.clone()),
+            None => self.0.remove(uuid),
+        };
+    }
+
+    pub fn see_all(&mut self, now: &Tasks) {
+        *self = Self::new(now);
+    }
+}
+
+/// What happened to a Task between these two reads of it. `None` is a read without it.
+fn changes(seen: Option<&Snapshot>, now: Option<&Snapshot>) -> Vec<Change> {
+    let Some(now) = now else {
+        // Purging a deleted Task is nothing new.
+        return match seen {
+            Some(seen) if seen.status != Status::Deleted => vec![Change::Deleted],
+            _ => Vec::new(),
+        };
+    };
+    let mut changes = Vec::new();
+    if seen.is_none() {
+        changes.push(Change::Created);
+    }
+    let started = seen.is_some_and(|seen| seen.started);
+    if now.open() && now.started && !started {
+        changes.push(Change::Started);
+    }
+    if now.open() && !now.started && started && seen.is_some_and(Snapshot::open) {
+        changes.push(Change::Stopped);
+    }
+    let added = now
+        .annotations
+        .iter()
+        .filter(|entry| seen.is_none_or(|seen| !seen.annotations.contains(entry)))
+        .count();
+    if added > 0 {
+        changes.push(Change::Annotated(added));
+    }
+    // A new Task's deadline has not moved.
+    if seen.is_some_and(|seen| seen.due != now.due) {
+        changes.push(Change::Due);
+    }
+    let became = |status| now.status == status && seen.is_none_or(|seen| seen.status != status);
+    if became(Status::Completed) {
+        changes.push(Change::Completed);
+    }
+    if became(Status::Deleted) {
+        changes.push(Change::Deleted);
+    }
+    changes
+}

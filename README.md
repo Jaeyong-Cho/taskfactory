@@ -16,6 +16,10 @@ The script installs with Homebrew on a Mac, installing Homebrew first if there i
 
 The app checks every 5 seconds whether the tasks have changed, and refreshes when they have. It also refreshes when you return to its window, and when you press the refresh button or Cmd+R (Ctrl+R on Linux and Windows). After a failed refresh it stops checking until one of these succeeds.
 
+## Unseen changes
+
+A bell at the top lists what happened to tasks while the app was open: a task was created, started, stopped, completed or deleted, gained an annotation, or its due date changed. Tasks outside the active context count too. A click on a line opens the task, and **Mark all as seen** empties the list. A task also leaves the list when the detail panel shows it, or when it is back as you last saw it. The list is forgotten when you quit the app or switch to another machine.
+
 ## Attachments
 
 A click on an image or a link to a file in an annotation shows it in a panel over the app: an image, or the text of a text file of up to 1 MiB. The text is syntax highlighted by the file extension. A Markdown file (`.md` or `.markdown`) is shown rendered, and the button in the title switches to its source and back. To close the panel, press Esc, click its close button or click outside it. The button beside the close button opens the file in the default app instead. Other files, such as PDFs, open in the default app right away.
