@@ -26,6 +26,19 @@ fn utf_8_is_shown_as_text() {
 }
 
 #[test]
+fn markdown_is_known_by_its_extension() {
+    for name in ["a.md", "a.Markdown"] {
+        assert!(matches!(
+            preview_of(name, b"# a"),
+            Some(Preview::Markdown(text)) if text == "# a"
+        ));
+    }
+    assert!(preview_of("a.md", b"a\0b").is_none());
+    assert!(preview_of("a.md", b"\xff").is_none());
+    assert!(preview_of("a.md", &vec![b'a'; 1024 * 1024 + 1]).is_none());
+}
+
+#[test]
 fn what_is_not_text_is_not_shown() {
     assert!(preview_of("a.bin", b"a\0b").is_none());
     assert!(preview_of("a.pdf", b"%PDF\xff").is_none());

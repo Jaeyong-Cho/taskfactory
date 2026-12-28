@@ -293,10 +293,13 @@ fn annotation(
     config: &Config,
     cx: &Context<Taskfactory>,
 ) -> impl IntoElement {
-    let (config, this) = (config.clone(), cx.weak_entity());
-    let text = markdown(&annotation.description);
-    // The view decodes `data:` images only while it has no source of ours.
-    let embedded = text.contains("](data:");
+    let view = markdown_view(
+        SharedString::from(format!("{uuid}-{index}")),
+        markdown(&annotation.description).into(),
+        config.clone(),
+        cx.weak_entity(),
+        file_path,
+    );
     v_flex()
         .gap_1()
         .p_2()
@@ -308,29 +311,44 @@ fn annotation(
                 .text_color(cx.theme().muted_foreground)
                 .child(date_time(at))
         }))
-        .child(
-            TextView::markdown(SharedString::from(format!("{uuid}-{index}")), text)
-                // Keeps text such as `<uuid>` visible.
-                .markdown_extensions(MarkdownExtensions::default().raw_html(false))
-                .when(!embedded, |view| {
-                    view.image_source(move |uri| match file_path(uri) {
-                        Some(path) => attachment::image(config.clone(), path),
-                        None => uri.clone().into(),
-                    })
-                })
-                .on_link_click(move |url, event, window, cx| {
-                    if event.is_right_click() {
-                        return;
-                    }
-                    match file_path(url) {
-                        // Fails only once the window is gone.
-                        Some(path) => {
-                            let _ = this.update(cx, |this, cx| this.open_file(path, window, cx));
-                        }
-                        None => cx.open_url(url),
-                    }
-                }),
-        )
+        .child(view)
+}
+
+/// Markdown with its images read from the Source's computer, whose links to files open them.
+/// `resolve` gives the path on that computer that a link or an image points to.
+pub fn markdown_view(
+    id: SharedString,
+    text: SharedString,
+    config: Config,
+    this: WeakEntity<Taskfactory>,
+    resolve: impl Fn(&str) -> Option<String> + Clone + Send + Sync + 'static,
+) -> TextView {
+    // The view decodes `data:` images only while it has no source of ours.
+    let embedded = text.contains("](data:");
+    let image_path = resolve.clone();
+    TextView::markdown(id, text)
+        // Keeps text such as `<uuid>` visible.
+        .markdown_extensions(MarkdownExtensions::default().raw_html(false))
+        .when(!embedded, |view| {
+            view.image_source(move |uri| match image_path(uri) {
+                Some(path) => attachment::image(config.clone(), path),
+                None => uri.clone().into(),
+            })
+        })
+        .on_link_click(move |url, event, window, cx| {
+            if event.is_right_click() {
+                return;
+            }
+            match resolve(url) {
+                // Fails only once the window is gone.
+                Some(path) => {
+                    let _ = this.update(cx, |this, cx| this.open_file(path, window, cx));
+                }
+                // A place in the same text, which the view cannot scroll to.
+                None if url.starts_with('#') => {}
+                None => cx.open_url(url),
+            }
+        })
 }
 
 /// A date and time as the screen shows it.
