@@ -29,7 +29,7 @@ impl Period {
     ];
 
     /// The start of the span holding `at`.
-    fn start(self, at: NaiveDateTime) -> NaiveDateTime {
+    pub fn start(self, at: NaiveDateTime) -> NaiveDateTime {
         let date = at.date();
         let first = match self {
             Period::Hour => {
