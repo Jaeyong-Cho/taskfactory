@@ -49,6 +49,20 @@ impl Platform {
             Self::Linux
         }
     }
+
+    /// The address that opens the notification settings of the system. `None` on Linux, whose
+    /// desktops share none.
+    pub fn notification_settings(self) -> Option<&'static str> {
+        match self {
+            // Of the bundle that `scripts/bundle-macos.sh` builds, to open at the app's own.
+            Self::MacOs => Some(
+                "x-apple.systempreferences:com.apple.Notifications-Settings.extension\
+                 ?id=io.github.jaeyong-cho.taskfactory",
+            ),
+            Self::Windows => Some("ms-settings:notifications"),
+            Self::Linux => None,
+        }
+    }
 }
 
 /// The setting up of Taskwarrior on a machine that lacks it or its `.taskrc`.

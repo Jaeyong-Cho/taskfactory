@@ -156,3 +156,15 @@ fn windows_runs_ssh_itself_without_batch_mode() {
     assert_eq!(words[..4], ["ssh", "-t", "--", "me@host"]);
     assert!(words[4].starts_with("sh -c '"));
 }
+
+#[test]
+fn notification_settings_are_offered_where_the_system_has_an_address_for_them() {
+    let mac = "x-apple.systempreferences:com.apple.Notifications-Settings.extension\
+               ?id=io.github.jaeyong-cho.taskfactory";
+    assert_eq!(Platform::MacOs.notification_settings(), Some(mac));
+    assert_eq!(
+        Platform::Windows.notification_settings(),
+        Some("ms-settings:notifications")
+    );
+    assert_eq!(Platform::Linux.notification_settings(), None);
+}
