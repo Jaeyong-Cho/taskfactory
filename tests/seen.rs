@@ -10,6 +10,7 @@ fn tasks(title: &str) -> Tasks {
     let at = Local.with_ymd_and_hms(2026, 3, 4, 5, 6, 7).single();
     let task = Snapshot {
         title: title.to_owned(),
+        project: "home".to_owned(),
         status: Status::Pending,
         started: true,
         due: at,

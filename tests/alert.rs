@@ -10,6 +10,7 @@ use taskfactory::refresh::{State, Status};
 fn task(title: &str) -> Snapshot {
     Snapshot {
         title: title.to_owned(),
+        project: String::new(),
         status: Status::Pending,
         started: false,
         due: None,

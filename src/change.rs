@@ -9,6 +9,7 @@ use std::path::Path;
 use chrono::{DateTime, Local};
 use serde::{Deserialize, Serialize};
 
+use crate::filter::within;
 use crate::language::tr;
 use crate::refresh::{State, Status};
 
@@ -19,6 +20,8 @@ pub type Tasks = HashMap<String, Snapshot>;
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Snapshot {
     pub title: String,
+    /// Empty when the Task has none. Moving a Task to another is not a Change.
+    pub project: String,
     pub status: Status,
     pub started: bool,
     pub due: Option<DateTime<Local>>,
@@ -72,11 +75,19 @@ impl Change {
 pub struct Unseen {
     pub uuid: String,
     pub title: String,
+    pub project: String,
     pub changes: Vec<Change>,
     /// When the Task was last modified.
     pub at: Option<DateTime<Local>>,
     /// Whether the Task is deleted or gone, so that it cannot be opened.
     pub deleted: bool,
+}
+
+impl Unseen {
+    /// Whether the Task is in the project or under it.
+    pub fn under(&self, project: &str) -> bool {
+        within(&self.project, project)
+    }
 }
 
 /// The record of each machine by name, as the file keeps them.
@@ -133,6 +144,7 @@ impl Seen {
                 (!changes.is_empty()).then(|| Unseen {
                     uuid: uuid.clone(),
                     title: task.title.clone(),
+                    project: task.project.clone(),
                     changes,
                     at: task.modified,
                     deleted: now.is_none_or(|now| now.status == Status::Deleted),
