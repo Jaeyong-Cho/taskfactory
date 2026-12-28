@@ -18,7 +18,7 @@ The app checks every 5 seconds whether the tasks have changed, and refreshes whe
 
 ## Unseen changes
 
-A bell at the top lists what happened to tasks while the app was open: a task was created, started, stopped, completed or deleted, gained an annotation, or its due date changed. Tasks outside the active context count too. A click on a line opens the task, and **Mark all as seen** empties the list. A task also leaves the list when the detail panel shows it, or when it is back as you last saw it. The list is forgotten when you quit the app or switch to another machine.
+A bell at the top lists what happened to tasks while the app was open: a task was created, started, stopped, completed or deleted, gained an annotation, or its due date changed. Tasks outside the active context count too. While a task is listed, a red dot marks its row in the table, and its project and every project above it in the side panel; while the **Projects** folder is folded, the dot shows on it. A click on a line opens the task, and **Mark all as seen** empties the list. A task also leaves the list when the detail panel shows it, or when it is back as you last saw it. The list is forgotten when you quit the app or switch to another machine.
 
 ## Attachments
 

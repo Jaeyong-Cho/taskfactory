@@ -147,6 +147,8 @@ struct TaskRows {
     tasks: Vec<refresh::Task>,
     /// The column widths the user has set; empty until a column is resized.
     widths: Vec<Pixels>,
+    /// The Unseen Changes, whose Tasks' rows get a red dot.
+    unseen: Rc<Vec<Unseen>>,
 }
 
 impl TableDelegate for TaskRows {
@@ -183,9 +185,19 @@ impl TableDelegate for TaskRows {
         row: usize,
         col: usize,
         _: &mut Window,
-        _: &mut Context<TableState<Self>>,
+        cx: &mut Context<TableState<Self>>,
     ) -> impl IntoElement {
-        (COLUMNS[col].cell)(&self.tasks[row], Local::now())
+        let (column, task) = (&COLUMNS[col], &self.tasks[row]);
+        let cell = (column.cell)(task, Local::now());
+        let unseen = || self.unseen.iter().any(|u| u.uuid == task.summary.uuid);
+        if column.key != "description" || !unseen() {
+            return cell;
+        }
+        h_flex()
+            .gap_1()
+            .child(theme::red_dot(cx).flex_shrink_0())
+            .child(div().min_w_0().truncate().child(cell))
+            .into_any_element()
     }
 }
 
@@ -275,6 +287,7 @@ impl Taskfactory {
         let rows = TaskRows {
             tasks: Vec::new(),
             widths: Vec::new(),
+            unseen: Rc::default(),
         };
         // The columns are fixed; moving one would move its header but not its cells.
         let table = cx.new(|cx| TableState::new(rows, window, cx).col_movable(false));
@@ -820,6 +833,10 @@ impl Taskfactory {
     fn recount(&mut self, cx: &mut Context<Self>) {
         let unseen = self.seen.as_ref().map(|s| s.unseen(&self.state.tasks));
         self.unseen = Rc::new(unseen.unwrap_or_default());
+        self.table.update(cx, |table, cx| {
+            table.delegate_mut().unseen = self.unseen.clone();
+            cx.notify();
+        });
         cx.notify();
     }
 
