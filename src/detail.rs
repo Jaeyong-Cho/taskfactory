@@ -318,14 +318,14 @@ fn annotation(
                         None => uri.clone().into(),
                     })
                 })
-                .on_link_click(move |url, event, _, cx| {
+                .on_link_click(move |url, event, window, cx| {
                     if event.is_right_click() {
                         return;
                     }
                     match file_path(url) {
                         // Fails only once the window is gone.
                         Some(path) => {
-                            let _ = this.update(cx, |this, cx| this.open_file(path, cx));
+                            let _ = this.update(cx, |this, cx| this.open_file(path, window, cx));
                         }
                         None => cx.open_url(url),
                     }
