@@ -739,6 +739,7 @@ fn snapshots(source: &Source) -> Result<Tasks, Error> {
         .map(|task| {
             let snapshot = Snapshot {
                 title: task.description,
+                project: task.summary.project,
                 status: task.summary.status,
                 started: task.summary.start.is_some(),
                 due: task.due,

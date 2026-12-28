@@ -56,6 +56,13 @@ impl Activity {
     }
 }
 
+/// Whether `project` is `ancestor` or one of its subprojects.
+pub(crate) fn within(project: &str, ancestor: &str) -> bool {
+    project
+        .strip_prefix(ancestor)
+        .is_some_and(|rest| rest.is_empty() || rest.starts_with('.'))
+}
+
 #[derive(Default)]
 pub struct Filter {
     pub hide_completed: bool,
@@ -73,11 +80,10 @@ pub struct Filter {
 impl Filter {
     pub fn shows(&self, task: &Summary, now: DateTime<Local>) -> bool {
         self.lists(task, now)
-            && self.project.as_ref().is_none_or(|project| {
-                task.project
-                    .strip_prefix(project.as_str())
-                    .is_some_and(|rest| rest.is_empty() || rest.starts_with('.'))
-            })
+            && self
+                .project
+                .as_ref()
+                .is_none_or(|project| within(&task.project, project))
             && self.tag.as_ref().is_none_or(|tag| task.tags.contains(tag))
             && self.searched(task)
     }

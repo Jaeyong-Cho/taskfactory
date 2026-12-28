@@ -1415,6 +1415,31 @@ fn a_seen_task_leaves_the_others_unseen_until_all_are_seen() {
 }
 
 #[test]
+fn an_unseen_task_marks_its_project_and_every_ancestor() {
+    let fixture = Fixture::new();
+    // A Context that leaves the changed Tasks out of the summaries.
+    fixture.task(&["context", "define", "a", "+a"]);
+    fixture.task(&["context", "a"]);
+    let first = fixture.refresh();
+    let seen = Seen::new(&first.tasks);
+    fixture.task(&["rc.context=", "add", "project:home.garden", "deleted"]);
+    let uuid = fixture.uuid("deleted");
+    fixture.task(&["rc.context=", &uuid, "delete"]);
+
+    let unseen = seen.unseen(&refresh(first, &fixture.config).tasks);
+
+    for (project, marked) in [
+        ("home", true),
+        ("home.garden", true),
+        ("home.garden.shed", false),
+        ("hom", false),
+        ("work", false),
+    ] {
+        assert_eq!(unseen[0].under(project), marked, "{project}");
+    }
+}
+
+#[test]
 fn a_state_names_the_machine_that_its_tasks_were_read_from() {
     let mut fixture = Fixture::new();
     let first = fixture.refresh();

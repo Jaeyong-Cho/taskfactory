@@ -137,7 +137,14 @@ pub fn panel(
 
     if !this.projects.is_empty() {
         let open = this.unfolded.contains("projects");
-        rows.push(heading("projects", tr("Projects", "프로젝트"), open, cx));
+        // Folded, the heading stands for the projects it hides.
+        let marked = !open
+            && this
+                .projects
+                .iter()
+                .any(|(name, _)| this.unseen.iter().any(|task| task.under(name)));
+        let dot = marked.then(|| theme::red_dot(cx));
+        rows.push(heading("projects", tr("Projects", "프로젝트"), open, cx).children(dot));
         let mut hidden: Option<&str> = None;
         for (ix, (name, count)) in this.projects.iter().enumerate() {
             // Lists run depth first, so what a folded project hides is the run that follows it.
@@ -171,14 +178,19 @@ pub fn panel(
                 None => IconName::Dot,
             };
             let depth = name.matches('.').count() + 1;
+            let dot = this
+                .unseen
+                .iter()
+                .any(|task| task.under(name))
+                .then(|| theme::red_dot(cx));
             let name = name.clone();
             rows.push(
-                row(key, depth, fold, icon, label, *count, selected, cx).on_click(cx.listener(
-                    move |this, _, _, cx| {
+                row(key, depth, fold, icon, label, *count, selected, cx)
+                    .children(dot)
+                    .on_click(cx.listener(move |this, _, _, cx| {
                         this.filter.project = (!selected).then(|| name.clone());
                         this.filter_changed(cx);
-                    },
-                )),
+                    })),
             );
         }
     }
