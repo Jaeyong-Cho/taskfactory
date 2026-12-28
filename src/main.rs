@@ -7,6 +7,7 @@ mod detail;
 mod graphs;
 mod notice;
 mod seen;
+mod settings;
 mod sidebar;
 mod theme;
 mod viewer;
@@ -250,8 +251,9 @@ struct Taskfactory {
     peek_load: Option<Task<()>>,
     /// Selecting a Task opens the detail panel. It shows only while the table has that Task.
     detail: detail::View,
-    /// The widths of the panels whose edge the user has dragged and the language they have
-    /// switched to, now or in an earlier run, and the size of the window.
+    /// The widths of the panels whose edge the user has dragged, the language they have switched
+    /// to and whether they have turned system alerts off, now or in an earlier run, and the size
+    /// of the window.
     layout: Layout,
     /// Whether `layout` changed in this run, so that it is to be saved.
     layout_changed: bool,
@@ -550,6 +552,12 @@ impl Taskfactory {
         cx.notify();
     }
 
+    fn toggle_alerts(&mut self, cx: &mut Context<Self>) {
+        self.layout.alerts_off = !self.layout.alerts_off;
+        self.layout_changed = true;
+        cx.notify();
+    }
+
     fn save_layout(&self) {
         if !self.layout_changed {
             return;
@@ -586,7 +594,9 @@ impl Taskfactory {
                     .unwrap_or_default();
                 // In an inactive window the user is not looking at what the panel shows.
                 let shown = this.shown(cx).filter(|_| active);
-                if let Some(alert) = change::alert(&this.state, &state, shown.as_deref()) {
+                if !this.layout.alerts_off
+                    && let Some(alert) = change::alert(&this.state, &state, shown.as_deref())
+                {
                     notify(alert, cx);
                 }
                 this.state = state;
@@ -1102,8 +1112,9 @@ fn select_language(language: Language) {
     gpui_kit::component::set_locale(language.code());
 }
 
-/// Where the app keeps the panel widths, the window size and the language. Not in `config.toml`,
-/// which is the user's own. `None` when the OS has no local data directory.
+/// Where the app keeps the panel widths, the window size, the language and whether system alerts
+/// are off. Not in `config.toml`, which is the user's own. `None` when the OS has no local data
+/// directory.
 fn layout_file() -> Option<PathBuf> {
     Some(
         dirs::data_local_dir()?
@@ -1275,21 +1286,36 @@ impl Render for Taskfactory {
                     .tooltip_with_action(tr("Refresh", "새로고침"), &Refresh, None)
                     .on_click(cx.listener(|this, _, _, cx| this.load(cx))),
             )
-            .child(
-                Button::new("language")
-                    .occlude()
-                    .ghost()
-                    .small()
-                    .icon(IconName::Languages)
-                    // In the language a click switches to, for whoever cannot read this one.
-                    .tooltip(tr("한국어로 전환", "Switch to English"))
-                    .on_click(cx.listener(|this, _, _, cx| this.switch_language(cx))),
-            )
             .child(div().flex_1())
             .children(self.update_button(cx))
-            .child(bell::button(&self.unseen, self.bell_open, cx))
-            // Off the detail panel, which would cut the focus ring.
-            .child(div().mr_2().occlude().child(if searching {
+            .child(
+                div().occlude().child(
+                    Button::new("detail-panel")
+                        .ghost()
+                        .small()
+                        .icon(if detailed.is_some() {
+                            IconName::PanelRightClose
+                        } else {
+                            IconName::PanelRightOpen
+                        })
+                        .disabled(selected.is_none() && self.peeked.is_none())
+                        .tooltip(if detailed.is_some() {
+                            tr("Hide the detail panel", "상세 패널 접기")
+                        } else {
+                            tr("Show the detail panel", "상세 패널 펼치기")
+                        })
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.detail = if this.detail == detail::View::Closed {
+                                detail::View::Beside
+                            } else {
+                                this.unpeek();
+                                detail::View::Closed
+                            };
+                            cx.notify();
+                        })),
+                ),
+            )
+            .child(div().occlude().child(if searching {
                 div()
                     .id("search-box")
                     .child(
@@ -1326,33 +1352,9 @@ impl Render for Taskfactory {
                     }))
                     .into_any_element()
             }))
-            .child(
-                div().mr_2().occlude().child(
-                    Button::new("detail-panel")
-                        .ghost()
-                        .small()
-                        .icon(if detailed.is_some() {
-                            IconName::PanelRightClose
-                        } else {
-                            IconName::PanelRightOpen
-                        })
-                        .disabled(selected.is_none() && self.peeked.is_none())
-                        .tooltip(if detailed.is_some() {
-                            tr("Hide the detail panel", "상세 패널 접기")
-                        } else {
-                            tr("Show the detail panel", "상세 패널 펼치기")
-                        })
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.detail = if this.detail == detail::View::Closed {
-                                detail::View::Beside
-                            } else {
-                                this.unpeek();
-                                detail::View::Closed
-                            };
-                            cx.notify();
-                        })),
-                ),
-            );
+            .child(bell::button(&self.unseen, self.bell_open, cx))
+            // Off the detail panel, which would cut the focus ring.
+            .child(settings::button(self.layout.alerts_off, cx).mr_2());
         let weeks = (self.show_stats && self.state.refreshed_at.is_some())
             .then(|| taskfactory::stats::bucketed(summaries, Local::now(), self.period));
         let period_picker = h_flex().gap_1().children(Period::ALL.map(|period| {

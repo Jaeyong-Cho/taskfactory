@@ -21,13 +21,15 @@ pub enum WindowSize {
     },
 }
 
-/// The widths of the panels and the language, `None` for one the user has not set, and the size of
-/// the window.
+/// The widths of the panels and the language, `None` for one the user has not set, whether system
+/// alerts are off, and the size of the window.
 #[derive(Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Layout {
     pub side_width: Option<f32>,
     pub detail_width: Option<f32>,
     pub language: Option<Language>,
+    #[serde(default)]
+    pub alerts_off: bool,
     #[serde(default)]
     pub window: WindowSize,
 }

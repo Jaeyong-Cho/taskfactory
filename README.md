@@ -22,7 +22,9 @@ A bell at the top lists what happened to tasks since you last saw them, also whi
 
 ## System alerts
 
-While the app runs, a change also sends a system alert, whether or not its window is in front. It gives the title of the task and what happened to it, or the number of tasks when several changed at once, and a click opens that task or the list of the bell. There is no alert for the task that the detail panel of the active window shows, or for changes found when the app starts or switches to another machine. The app has no switch for the alerts: turn them off in the notification settings of your system. On macOS, only the app bundle sends them, not the bare binary.
+While the app runs, a change also sends a system alert, whether or not its window is in front. It gives the title of the task and what happened to it, or the number of tasks when several changed at once, and a click opens that task or the list of the bell. There is no alert for the task that the detail panel of the active window shows, or for changes found when the app starts or switches to another machine. To turn the alerts off, click the settings button at the top right and uncheck **System alerts**; the red dots and the list of the bell stay. The app remembers your choice.
+
+On macOS, only the app bundle sends alerts, not the bare binary. macOS asks for permission when the app sends its first alert, with a notification in the top right corner of the screen that is easy to miss, and that alert is not shown. If none arrive, pick **Open notification settings** from the settings button and allow them for taskfactory. The item opens the notification settings on Windows too; Linux has no common place for them, so the menu leaves it out there.
 
 ## Attachments
 
@@ -36,7 +38,7 @@ A task counts as worked on when it was completed in that span, or is active now.
 
 ## Language
 
-The app is in English or Korean. It starts in Korean when the language of your system is Korean, and in English otherwise. To switch, press the language button beside the refresh button. The app remembers your choice.
+The app is in English or Korean. It starts in Korean when the language of your system is Korean, and in English otherwise. To switch, click the settings button at the top right and pick **한국어로 전환** or **Switch to English**. The app remembers your choice.
 
 ## SSH hosts
 
