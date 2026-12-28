@@ -48,6 +48,32 @@ pub fn file_path(target: &str) -> Option<String> {
     (path.starts_with('/') || path.starts_with("~/")).then_some(path)
 }
 
+/// Like `file_path`, for a target in the document at `document` on the Source's computer, from
+/// whose directory a relative target starts. `None` also for a `#fragment` of the document.
+pub fn linked_path(document: &str, target: &str) -> Option<String> {
+    if let Some(path) = file_path(target) {
+        return Some(path);
+    }
+    let relative = target.split('#').next().unwrap_or_default();
+    if relative.is_empty() || has_scheme(relative) {
+        return None;
+    }
+    // Joined as text, since the computer of the Source may separate differently from this one.
+    let (directory, _) = document.rsplit_once('/')?;
+    let relative = percent_decode_str(relative).decode_utf8().ok()?;
+    Some(format!("{directory}/{relative}"))
+}
+
+/// Whether the target starts as a URL does, such as `https:` or `mailto:`.
+fn has_scheme(target: &str) -> bool {
+    target.split_once(':').is_some_and(|(scheme, _)| {
+        scheme.starts_with(|c: char| c.is_ascii_alphabetic())
+            && scheme
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || "+.-".contains(c))
+    })
+}
+
 /// Whether the name of the file says that it is an image.
 pub fn is_image(path: &Path) -> bool {
     path.extension()

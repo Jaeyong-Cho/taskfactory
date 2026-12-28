@@ -1,4 +1,4 @@
-use taskfactory::annotation::{file_path, markdown};
+use taskfactory::annotation::{file_path, linked_path, markdown};
 
 #[test]
 fn a_line_that_is_the_path_of_an_image_becomes_an_image_that_opens() {
@@ -54,4 +54,31 @@ fn only_files_have_a_path() {
     );
     assert_eq!(file_path("https://example.com/a.png"), None);
     assert_eq!(file_path("a.png"), None);
+}
+
+#[test]
+fn a_relative_target_starts_at_the_directory_of_the_document() {
+    for (document, target, path) in [
+        ("/a/b.md", "c.png", "/a/c.png"),
+        ("/a/b.md", "../c%20d.md#part", "/a/../c d.md"),
+        ("/b.md", "./c.md", "/./c.md"),
+        ("~/b.md", "d/c.md", "~/d/c.md"),
+        ("/a/b.md", "/c.md", "/c.md"),
+        ("/a/b.md", "file:///c%20d.md", "/c d.md"),
+    ] {
+        assert_eq!(linked_path(document, target).as_deref(), Some(path));
+    }
+}
+
+#[test]
+fn a_url_or_a_fragment_is_no_path() {
+    for target in [
+        "https://example.com/a.png",
+        "mailto:a@example.com",
+        "data:image/png;base64,AA==",
+        "#part",
+        "",
+    ] {
+        assert_eq!(linked_path("/a/b.md", target), None);
+    }
 }

@@ -669,7 +669,7 @@ impl Taskfactory {
         let work = cx.background_spawn(async move {
             refresh::file(&config, &path).map(|file| {
                 let preview = preview::read(&file);
-                (file, preview)
+                (file, preview, path, config)
             })
         });
         self.file_load = Some(cx.spawn_in(window, async move |this, cx| {
@@ -678,8 +678,10 @@ impl Taskfactory {
             let _ = this.update_in(cx, |this, window, cx| {
                 this.file_load = None;
                 match file {
-                    Ok((file, Some(preview))) => viewer::open(file, preview, window, cx),
-                    Ok((file, None)) => cx.open_with_system(&file),
+                    Ok((file, Some(preview), path, config)) => {
+                        viewer::open(file, preview, path, config, window, cx)
+                    }
+                    Ok((file, None, ..)) => cx.open_with_system(&file),
                     Err(error) => this.page_error = Some(error),
                 }
                 cx.notify();
