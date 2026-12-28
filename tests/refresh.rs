@@ -1413,3 +1413,17 @@ fn a_seen_task_leaves_the_others_unseen_until_all_are_seen() {
     seen.see_all(&state.tasks);
     assert_eq!(unseen(&seen, &state), []);
 }
+
+#[test]
+fn a_state_names_the_machine_that_its_tasks_were_read_from() {
+    let mut fixture = Fixture::new();
+    let first = fixture.refresh();
+    assert_eq!(first.machine, "This computer");
+
+    // The file now lists another machine first, which cannot be reached.
+    fixture.over_ssh("server");
+    fixture.stand_in_for_ssh("exit 255");
+    let failed = refresh(first, &fixture.config);
+
+    assert_eq!(failed.machine, "This computer");
+}

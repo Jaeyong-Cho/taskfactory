@@ -13,7 +13,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use chrono::{DateTime, Local, NaiveDateTime};
-use serde::{Deserialize, Deserializer};
+use serde::{Deserialize, Deserializer, Serialize};
 
 use crate::change::{Snapshot, Tasks};
 use crate::language::tr;
@@ -359,6 +359,8 @@ pub struct State {
     pub revision: u64,
     /// All Tasks, listed or not, to tell what has changed.
     pub tasks: Arc<Tasks>,
+    /// The name of the machine that `tasks` was read from. Empty until a refresh succeeds.
+    pub machine: String,
     /// The names of the machines when the file could last be read.
     pub machines: Vec<String>,
 }
@@ -603,7 +605,7 @@ pub struct Dependency {
     pub status: Status,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Status {
     /// Also while waiting, since Taskwarrior 2.6.
@@ -703,6 +705,10 @@ pub fn refresh(mut previous: State, config: &Config) -> State {
     });
     match read {
         Ok(state) => State {
+            // Found by name above, or else the first one listed.
+            machine: (config.machine.clone())
+                .or_else(|| previous.machines.first().cloned())
+                .unwrap_or_default(),
             machines: previous.machines,
             ..state
         },
@@ -778,6 +784,7 @@ fn read(source: &Source, previous: &State) -> Result<State, Error> {
         refreshed_at: Some(Local::now()),
         revision,
         tasks: all,
+        machine: String::new(),
         machines: Vec::new(),
     })
 }
