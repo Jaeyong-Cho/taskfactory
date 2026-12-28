@@ -16,6 +16,10 @@ The script installs with Homebrew on a Mac, installing Homebrew first if there i
 
 The app checks every 5 seconds whether the tasks have changed, and refreshes when they have. It also refreshes when you return to its window, and when you press the refresh button or Cmd+R (Ctrl+R on Linux and Windows). After a failed refresh it stops checking until one of these succeeds.
 
+## Attachments
+
+A click on an image or a link to a file in an annotation shows it in a panel over the app: an image, or the text of a text file of up to 1 MiB. To close the panel, press Esc, click its close button or click outside it. The button beside the close button opens the file in the default app instead. Other files, such as PDFs, open in the default app right away.
+
 ## Language
 
 The app is in English or Korean. It starts in Korean when the language of your system is Korean, and in English otherwise. To switch, press the language button beside the refresh button. The app remembers your choice.

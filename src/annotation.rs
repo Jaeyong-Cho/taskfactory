@@ -48,12 +48,15 @@ pub fn file_path(target: &str) -> Option<String> {
     (path.starts_with('/') || path.starts_with("~/")).then_some(path)
 }
 
+/// Whether the name of the file says that it is an image.
+pub fn is_image(path: &Path) -> bool {
+    path.extension()
+        .and_then(|extension| extension.to_str())
+        .is_some_and(|extension| IMAGE_EXTENSIONS.contains(&extension.to_lowercase().as_str()))
+}
+
 fn is_image_path(line: &str) -> bool {
-    file_path(line).is_some()
-        && Path::new(line)
-            .extension()
-            .and_then(|extension| extension.to_str())
-            .is_some_and(|extension| IMAGE_EXTENSIONS.contains(&extension.to_lowercase().as_str()))
+    file_path(line).is_some() && is_image(Path::new(line))
 }
 
 /// What is in the parentheses of a line that is only `![…](…)`.

@@ -7,6 +7,7 @@ mod graphs;
 mod notice;
 mod sidebar;
 mod theme;
+mod viewer;
 
 use std::collections::HashSet;
 use std::mem;
@@ -29,6 +30,7 @@ use gpui_kit::*;
 use taskfactory::filter::Filter;
 use taskfactory::language::{Language, tr};
 use taskfactory::layout::{Layout, WindowSize};
+use taskfactory::preview;
 use taskfactory::refresh::{self, Config, PAGE_SIZE, State};
 use taskfactory::setup::{self, Platform, Setup};
 use taskfactory::stats::Period;
@@ -658,19 +660,26 @@ impl Taskfactory {
         }));
     }
 
-    /// Opens a file of the Source's computer in the system's viewer.
-    fn open_file(&mut self, path: String, cx: &mut Context<Self>) {
+    /// Shows a file of the Source's computer in a panel over the app, or in the system's viewer
+    /// if the app cannot show it.
+    fn open_file(&mut self, path: String, window: &mut Window, cx: &mut Context<Self>) {
         self.page_error = None;
         cx.notify();
         let config = self.config.clone();
-        let work = cx.background_spawn(async move { refresh::file(&config, &path) });
-        self.file_load = Some(cx.spawn(async move |this, cx| {
+        let work = cx.background_spawn(async move {
+            refresh::file(&config, &path).map(|file| {
+                let preview = preview::read(&file);
+                (file, preview)
+            })
+        });
+        self.file_load = Some(cx.spawn_in(window, async move |this, cx| {
             let file = work.await;
             // Fails only once the window is gone.
-            let _ = this.update(cx, |this, cx| {
+            let _ = this.update_in(cx, |this, window, cx| {
                 this.file_load = None;
                 match file {
-                    Ok(file) => cx.open_with_system(&file),
+                    Ok((file, Some(preview))) => viewer::open(file, preview, window, cx),
+                    Ok((file, None)) => cx.open_with_system(&file),
                     Err(error) => this.page_error = Some(error),
                 }
                 cx.notify();
