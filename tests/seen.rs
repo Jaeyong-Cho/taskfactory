@@ -3,7 +3,7 @@
 use std::fs;
 
 use chrono::{Local, TimeZone};
-use taskfactory::change::{Change, Seen, Snapshot, Tasks};
+use taskfactory::change::{Change, Record, Seen, Snapshot, Tasks};
 use taskfactory::refresh::Status;
 
 fn tasks(title: &str) -> Tasks {
@@ -70,4 +70,35 @@ fn a_missing_or_malformed_file_keeps_nothing_and_can_be_saved_over() {
 
     Seen::new(&tasks("one")).save(&file, "desk").unwrap();
     assert!(Seen::load(&file, "desk").is_some());
+}
+
+/// `tasks("one")` as the user saw it, and as it is once stopped.
+fn stopped() -> (Record, Tasks) {
+    let record = Record::new("desk".to_owned(), Seen::new(&tasks("one")));
+    let mut now = tasks("one");
+    now.get_mut("one").unwrap().start = None;
+    (record, now)
+}
+
+#[test]
+fn the_task_shown_as_it_changes_in_an_inactive_window_is_seen_on_return() {
+    let (mut record, now) = stopped();
+
+    assert!(!record.look(Some("one"), false, &now));
+    assert_eq!(changes(&record.seen, &now).len(), 1);
+
+    // The panel has closed since, as the Task left the table.
+    assert!(record.look(None, true, &now));
+    assert_eq!(changes(&record.seen, &now), []);
+}
+
+#[test]
+fn a_task_that_changes_after_the_panel_left_it_stays_unseen() {
+    let (mut record, now) = stopped();
+
+    assert!(!record.look(Some("one"), false, &tasks("one")));
+    assert!(!record.look(None, false, &now));
+    assert!(!record.look(None, true, &now));
+
+    assert_eq!(changes(&record.seen, &now).len(), 1);
 }

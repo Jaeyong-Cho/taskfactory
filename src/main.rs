@@ -6,6 +6,7 @@ mod bell;
 mod detail;
 mod graphs;
 mod notice;
+mod seen;
 mod sidebar;
 mod theme;
 mod viewer;
@@ -29,7 +30,7 @@ use gpui_kit::component::{
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use taskfactory::change::{self, Alert, Seen, Unseen};
+use taskfactory::change::{self, Alert, Record, Unseen};
 use taskfactory::filter::{Activity, Filter};
 use taskfactory::language::{Language, tr};
 use taskfactory::layout::{Layout, WindowSize};
@@ -212,6 +213,9 @@ enum Update {
 }
 
 struct Taskfactory {
+    /// Asked whether it is active, which `App::active_window` does not tell of an app in the
+    /// background.
+    window: AnyWindowHandle,
     config: Config,
     state: State,
     /// Of the refresh under way. Dropping it cancels the refresh.
@@ -234,10 +238,9 @@ struct Taskfactory {
     /// start folded.
     unfolded: HashSet<String>,
     side_open: bool,
-    /// The Tasks of a machine, by name, as the user last acknowledged them. `None` until its
-    /// Tasks are read.
-    seen: Option<(String, Seen)>,
-    /// How the `State`'s Tasks differ from `seen`.
+    /// What the user has seen of the attached machine. `None` until its Tasks are read.
+    record: Option<Record>,
+    /// How the `State`'s Tasks differ from what was seen.
     unseen: Rc<Vec<Unseen>>,
     /// Whether the list of the bell is open.
     bell_open: bool,
@@ -329,6 +332,7 @@ impl Taskfactory {
         // Brought within its limits when drawn, as they follow the window's width.
         layout.detail_width = layout.detail_width.filter(|width| width.is_finite());
         let mut this = Self {
+            window: window.window_handle(),
             config: config(),
             state: State::default(),
             refresh_load: None,
@@ -346,7 +350,7 @@ impl Taskfactory {
             unfolded: HashSet::from(["machines".to_owned(), "activity".to_owned()]),
             side_open: true,
             detail: detail::View::Closed,
-            seen: None,
+            record: None,
             unseen: Rc::default(),
             bell_open: false,
             peeked: None,
@@ -579,8 +583,13 @@ impl Taskfactory {
             let (state, search, found) = work.await;
             // Fails only once the window is gone.
             let _ = this.update(cx, |this, cx| {
+                // Fails only once the window is gone.
+                let active = this
+                    .window
+                    .update(cx, |_, window, _| window.is_window_active())
+                    .unwrap_or_default();
                 // In an inactive window the user is not looking at what the panel shows.
-                let shown = cx.active_window().and_then(|_| this.shown(cx));
+                let shown = this.shown(cx).filter(|_| active);
                 if let Some(alert) = change::alert(&this.state, &state, shown.as_deref()) {
                     notify(alert, cx);
                 }
@@ -603,9 +612,7 @@ impl Taskfactory {
                     this.recount(cx);
                 }
                 // Before the rows are listed anew, which may close the panel on a changed Task.
-                if cx.active_window().is_some() {
-                    this.see_shown(cx);
-                }
+                this.see_shown(active, cx);
                 if let Some(task) = &this.peeked {
                     this.peek(task.summary.uuid.clone(), cx);
                 }
@@ -645,7 +652,7 @@ impl Taskfactory {
         self.refresh_load = None;
         self.search_load = None;
         self.file_load = None;
-        self.seen = None;
+        self.record = None;
         self.unseen = Rc::default();
         self.setup_error = None;
         self.state = State {
@@ -834,80 +841,6 @@ impl Taskfactory {
     fn unpeek(&mut self) {
         self.peeked = None;
         self.peek_load = None;
-    }
-
-    /// Takes up what an earlier run or attach kept of the `State`'s machine. All Tasks of one
-    /// that nothing is kept of are seen.
-    fn recall_seen(&mut self) {
-        let machine = &self.state.machine;
-        if self.seen.as_ref().is_some_and(|(of, _)| of == machine) {
-            return;
-        }
-        let kept = seen_file().and_then(|file| Seen::load(&file, machine));
-        let first = kept.is_none();
-        let seen = kept.unwrap_or_else(|| Seen::new(&self.state.tasks));
-        self.seen = Some((machine.clone(), seen));
-        if first {
-            self.save_seen();
-        }
-    }
-
-    fn save_seen(&self) {
-        let (Some((machine, seen)), Some(file)) = (&self.seen, seen_file()) else {
-            return;
-        };
-        if let Err(error) = seen.save(&file, machine) {
-            eprintln!("{}: {error}", file.display());
-        }
-    }
-
-    /// Lists anew how the Tasks differ from how they were seen.
-    fn recount(&mut self, cx: &mut Context<Self>) {
-        let unseen = self.seen.as_ref().map(|(_, s)| s.unseen(&self.state.tasks));
-        self.unseen = Rc::new(unseen.unwrap_or_default());
-        self.table.update(cx, |table, cx| {
-            table.delegate_mut().unseen = self.unseen.clone();
-            cx.notify();
-        });
-        cx.notify();
-    }
-
-    /// Acknowledges the Changes of the Task.
-    fn see(&mut self, uuid: &str, cx: &mut Context<Self>) {
-        if !self.unseen.iter().any(|task| task.uuid == uuid) {
-            return;
-        }
-        if let Some((_, seen)) = &mut self.seen {
-            seen.see(uuid, &self.state.tasks);
-        }
-        self.save_seen();
-        self.recount(cx);
-    }
-
-    fn see_all(&mut self, cx: &mut Context<Self>) {
-        if let Some((_, seen)) = &mut self.seen {
-            seen.see_all(&self.state.tasks);
-        }
-        self.save_seen();
-        self.recount(cx);
-    }
-
-    /// The UUID of the Task that the detail panel shows, if it shows one.
-    fn shown(&self, cx: &App) -> Option<String> {
-        let table = self.table.read(cx);
-        let selected = table
-            .selected_row()
-            .filter(|_| self.detail != detail::View::Closed)
-            .and_then(|row| table.delegate().tasks.get(row));
-        let task = self.peeked.as_ref().or(selected)?;
-        Some(task.summary.uuid.clone())
-    }
-
-    /// Acknowledges the Task that the detail panel shows, if it shows one.
-    fn see_shown(&mut self, cx: &mut Context<Self>) {
-        if let Some(uuid) = self.shown(cx) {
-            self.see(&uuid, cx);
-        }
     }
 
     /// Opens what a clicked system alert is about, by its `Alert::tag`.
@@ -1163,11 +1096,6 @@ fn layout_file() -> Option<PathBuf> {
     )
 }
 
-/// Where the app keeps what the user has seen of each machine, beside the `layout_file`.
-fn seen_file() -> Option<PathBuf> {
-    Some(layout_file()?.with_file_name("seen.json"))
-}
-
 /// The window opens centered, in the state the `Layout` remembers.
 fn window_bounds(saved: WindowSize, cx: &App) -> WindowBounds {
     let restored = Bounds::centered(None, WINDOW_SIZE, cx);
@@ -1187,7 +1115,7 @@ fn window_bounds(saved: WindowSize, cx: &App) -> WindowBounds {
 impl Render for Taskfactory {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if window.is_window_active() {
-            self.see_shown(cx);
+            self.see_shown(true, cx);
         }
         let table = self.table.read(cx);
         let tasks = &table.delegate().tasks;

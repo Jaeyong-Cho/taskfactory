@@ -186,6 +186,50 @@ impl Seen {
     }
 }
 
+/// What the user has seen of one machine, while attached to it.
+pub struct Record {
+    pub machine: String,
+    pub seen: Seen,
+    /// The Task that the detail panel showed as it changed in an inactive window.
+    away: Option<String>,
+}
+
+impl Record {
+    pub fn new(machine: String, seen: Seen) -> Self {
+        Self {
+            machine,
+            seen,
+            away: None,
+        }
+    }
+
+    /// Acknowledges the Changes of the Task, and tells whether it had any.
+    pub fn see(&mut self, uuid: &str, now: &Tasks) -> bool {
+        let unseen = !changes(self.seen.0.get(uuid), now.get(uuid)).is_empty();
+        if unseen {
+            self.seen.see(uuid, now);
+        }
+        unseen
+    }
+
+    /// Takes in that the detail panel shows the Task `shown` in a window that is `active` or not,
+    /// and tells whether that acknowledged any Change. One that changes in an inactive window is
+    /// acknowledged on return, even if the panel no longer shows it then.
+    pub fn look(&mut self, shown: Option<&str>, active: bool, now: &Tasks) -> bool {
+        if !active {
+            if let Some(uuid) = shown
+                && !changes(self.seen.0.get(uuid), now.get(uuid)).is_empty()
+            {
+                self.away = Some(uuid.to_owned());
+            }
+            return false;
+        }
+        let away = self.away.take().is_some_and(|uuid| self.see(&uuid, now));
+        let shown = shown.is_some_and(|uuid| self.see(uuid, now));
+        away || shown
+    }
+}
+
 /// The `Alert::tag` of one that is about several Tasks.
 pub const SEVERAL: &str = "several";
 
