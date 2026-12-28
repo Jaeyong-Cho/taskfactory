@@ -19,3 +19,15 @@ _Avoid_: Backend, server, connection
 **Context**:
 A named filter that is active in the **Source** and narrows which **Tasks** are listed.
 _Avoid_: Workspace, view, saved filter
+
+**Timeline**:
+A view that places **Tasks** on a time axis to show their past progress, plan and deadlines.
+_Avoid_: Gantt, calendar, schedule
+
+**Change**:
+Something that happened to a **Task** and is worth telling the user: it was created, started, stopped, completed or deleted, gained an annotation, or its deadline moved.
+_Avoid_: Event, update, activity
+
+**Unseen**:
+Said of a **Change** that the user has not yet acknowledged.
+_Avoid_: Unread, new
