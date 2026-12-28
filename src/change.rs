@@ -2,8 +2,12 @@
 
 use std::cmp::Reverse;
 use std::collections::HashMap;
+use std::fs;
+use std::io;
+use std::path::Path;
 
 use chrono::{DateTime, Local};
+use serde::{Deserialize, Serialize};
 
 use crate::filter::within;
 use crate::language::tr;
@@ -13,7 +17,7 @@ use crate::refresh::Status;
 pub type Tasks = HashMap<String, Snapshot>;
 
 /// What of a Task tells whether it has changed, and its title.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Snapshot {
     pub title: String,
     /// Empty when the Task has none. Moving a Task to another is not a Change.
@@ -86,6 +90,17 @@ impl Unseen {
     }
 }
 
+/// The record of each machine by name, as the file keeps them.
+type Records = HashMap<String, Tasks>;
+
+/// Empty when `file` is missing, unreadable or malformed.
+fn records(file: &Path) -> Records {
+    fs::read(file)
+        .ok()
+        .and_then(|text| serde_json::from_slice(&text).ok())
+        .unwrap_or_default()
+}
+
 /// The Tasks as the user last acknowledged them.
 #[derive(Clone)]
 pub struct Seen(Tasks);
@@ -94,6 +109,26 @@ impl Seen {
     /// Takes all of `tasks` as seen.
     pub fn new(tasks: &Tasks) -> Self {
         Self(tasks.clone())
+    }
+
+    /// What `file` keeps of `machine`. `None` when it keeps nothing of it, also when the file is
+    /// missing or malformed.
+    pub fn load(file: &Path, machine: &str) -> Option<Self> {
+        records(file).remove(machine).map(Self)
+    }
+
+    /// Keeps this in `file` as the record of `machine`, beside those of the other machines.
+    /// Creates the directory of `file` when it is not there.
+    pub fn save(&self, file: &Path, machine: &str) -> io::Result<()> {
+        if let Some(directory) = file.parent() {
+            fs::create_dir_all(directory)?;
+        }
+        let mut records = records(file);
+        records.insert(machine.to_owned(), self.0.clone());
+        // Renamed into place, so that a quit midway leaves the old records whole.
+        let new = file.with_extension("new");
+        fs::write(&new, serde_json::to_vec(&records)?)?;
+        fs::rename(new, file)
     }
 
     /// The Tasks among `now` that differ from how they were seen, the latest modified first.

@@ -1438,3 +1438,17 @@ fn an_unseen_task_marks_its_project_and_every_ancestor() {
         assert_eq!(unseen[0].under(project), marked, "{project}");
     }
 }
+
+#[test]
+fn a_state_names_the_machine_that_its_tasks_were_read_from() {
+    let mut fixture = Fixture::new();
+    let first = fixture.refresh();
+    assert_eq!(first.machine, "This computer");
+
+    // The file now lists another machine first, which cannot be reached.
+    fixture.over_ssh("server");
+    fixture.stand_in_for_ssh("exit 255");
+    let failed = refresh(first, &fixture.config);
+
+    assert_eq!(failed.machine, "This computer");
+}

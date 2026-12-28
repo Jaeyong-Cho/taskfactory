@@ -234,9 +234,9 @@ struct Taskfactory {
     /// start folded.
     unfolded: HashSet<String>,
     side_open: bool,
-    /// The Tasks of the attached machine as the user last acknowledged them. `None` until they
-    /// are first read, which takes all of them as seen.
-    seen: Option<Seen>,
+    /// The Tasks of a machine, by name, as the user last acknowledged them. `None` until its
+    /// Tasks are read.
+    seen: Option<(String, Seen)>,
     /// How the `State`'s Tasks differ from `seen`.
     unseen: Rc<Vec<Unseen>>,
     /// A Task that the table does not list, such as one outside the Context, shown in the
@@ -591,8 +591,7 @@ impl Taskfactory {
                     }
                 }
                 if this.state.refreshed_at.is_some() {
-                    let tasks = &this.state.tasks;
-                    this.seen.get_or_insert_with(|| Seen::new(tasks));
+                    this.recall_seen();
                     this.recount(cx);
                 }
                 // Before the rows are listed anew, which may close the panel on a changed Task.
@@ -829,9 +828,34 @@ impl Taskfactory {
         self.peek_load = None;
     }
 
+    /// Takes up what an earlier run or attach kept of the `State`'s machine. All Tasks of one
+    /// that nothing is kept of are seen.
+    fn recall_seen(&mut self) {
+        let machine = &self.state.machine;
+        if self.seen.as_ref().is_some_and(|(of, _)| of == machine) {
+            return;
+        }
+        let kept = seen_file().and_then(|file| Seen::load(&file, machine));
+        let first = kept.is_none();
+        let seen = kept.unwrap_or_else(|| Seen::new(&self.state.tasks));
+        self.seen = Some((machine.clone(), seen));
+        if first {
+            self.save_seen();
+        }
+    }
+
+    fn save_seen(&self) {
+        let (Some((machine, seen)), Some(file)) = (&self.seen, seen_file()) else {
+            return;
+        };
+        if let Err(error) = seen.save(&file, machine) {
+            eprintln!("{}: {error}", file.display());
+        }
+    }
+
     /// Lists anew how the Tasks differ from how they were seen.
     fn recount(&mut self, cx: &mut Context<Self>) {
-        let unseen = self.seen.as_ref().map(|s| s.unseen(&self.state.tasks));
+        let unseen = self.seen.as_ref().map(|(_, s)| s.unseen(&self.state.tasks));
         self.unseen = Rc::new(unseen.unwrap_or_default());
         self.table.update(cx, |table, cx| {
             table.delegate_mut().unseen = self.unseen.clone();
@@ -845,16 +869,18 @@ impl Taskfactory {
         if !self.unseen.iter().any(|task| task.uuid == uuid) {
             return;
         }
-        if let Some(seen) = &mut self.seen {
+        if let Some((_, seen)) = &mut self.seen {
             seen.see(uuid, &self.state.tasks);
         }
+        self.save_seen();
         self.recount(cx);
     }
 
     fn see_all(&mut self, cx: &mut Context<Self>) {
-        if let Some(seen) = &mut self.seen {
+        if let Some((_, seen)) = &mut self.seen {
             seen.see_all(&self.state.tasks);
         }
+        self.save_seen();
         self.recount(cx);
     }
 
@@ -1108,6 +1134,11 @@ fn layout_file() -> Option<PathBuf> {
             .join("taskfactory")
             .join("layout.toml"),
     )
+}
+
+/// Where the app keeps what the user has seen of each machine, beside the `layout_file`.
+fn seen_file() -> Option<PathBuf> {
+    Some(layout_file()?.with_file_name("seen.json"))
 }
 
 /// The window opens centered, in the state the `Layout` remembers.
