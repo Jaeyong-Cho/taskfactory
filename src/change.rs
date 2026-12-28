@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::filter::within;
 use crate::language::tr;
-use crate::refresh::Status;
+use crate::refresh::{State, Status};
 
 /// All Tasks of a Source by UUID, whatever the Context.
 pub type Tasks = HashMap<String, Snapshot>;
@@ -166,6 +166,47 @@ impl Seen {
     pub fn see_all(&mut self, now: &Tasks) {
         *self = Self::new(now);
     }
+}
+
+/// The `Alert::tag` of one that is about several Tasks.
+pub const SEVERAL: &str = "several";
+
+/// What a system alert says.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Alert {
+    /// The UUID of the Task, or `SEVERAL`.
+    pub tag: String,
+    pub title: String,
+    pub body: String,
+}
+
+/// The alert for what changed from the read `previous` to the read `now`, leaving out the Task
+/// `shown` to the user.
+pub fn alert(previous: &State, now: &State, shown: Option<&str>) -> Option<Alert> {
+    // What the first read of a machine finds happened while the user was not watching it.
+    if previous.refreshed_at.is_none() || previous.machine != now.machine {
+        return None;
+    }
+    let mut changed = Seen::new(&previous.tasks).unseen(&now.tasks);
+    changed.retain(|task| Some(task.uuid.as_str()) != shown);
+    if changed.len() > 1 {
+        let count = changed.len();
+        return Some(Alert {
+            tag: SEVERAL.to_owned(),
+            title: tr(
+                format!("{count} tasks changed"),
+                format!("Task {count}개가 변경됨"),
+            ),
+            body: String::new(),
+        });
+    }
+    let task = changed.pop()?;
+    let changes: Vec<String> = task.changes.into_iter().map(Change::label).collect();
+    Some(Alert {
+        tag: task.uuid,
+        title: task.title,
+        body: changes.join(", "),
+    })
 }
 
 /// What happened to a Task between these two reads of it. `None` is a read without it.

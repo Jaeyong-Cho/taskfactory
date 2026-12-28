@@ -29,7 +29,7 @@ use gpui_kit::component::{
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use taskfactory::change::{Seen, Unseen};
+use taskfactory::change::{self, Alert, Seen, Unseen};
 use taskfactory::filter::{Activity, Filter};
 use taskfactory::language::{Language, tr};
 use taskfactory::layout::{Layout, WindowSize};
@@ -239,6 +239,8 @@ struct Taskfactory {
     seen: Option<(String, Seen)>,
     /// How the `State`'s Tasks differ from `seen`.
     unseen: Rc<Vec<Unseen>>,
+    /// Whether the list of the bell is open.
+    bell_open: bool,
     /// A Task that the table does not list, such as one outside the Context, shown in the
     /// detail panel.
     peeked: Option<refresh::Task>,
@@ -346,6 +348,7 @@ impl Taskfactory {
             detail: detail::View::Closed,
             seen: None,
             unseen: Rc::default(),
+            bell_open: false,
             peeked: None,
             peek_load: None,
             layout,
@@ -576,6 +579,11 @@ impl Taskfactory {
             let (state, search, found) = work.await;
             // Fails only once the window is gone.
             let _ = this.update(cx, |this, cx| {
+                // In an inactive window the user is not looking at what the panel shows.
+                let shown = cx.active_window().and_then(|_| this.shown(cx));
+                if let Some(alert) = change::alert(&this.state, &state, shown.as_deref()) {
+                    notify(alert, cx);
+                }
                 this.state = state;
                 this.refresh_load = None;
                 attachment::retry_failed(cx);
@@ -884,17 +892,36 @@ impl Taskfactory {
         self.recount(cx);
     }
 
-    /// Acknowledges the Task that the detail panel shows, if it shows one.
-    fn see_shown(&mut self, cx: &mut Context<Self>) {
+    /// The UUID of the Task that the detail panel shows, if it shows one.
+    fn shown(&self, cx: &App) -> Option<String> {
         let table = self.table.read(cx);
         let selected = table
             .selected_row()
             .filter(|_| self.detail != detail::View::Closed)
             .and_then(|row| table.delegate().tasks.get(row));
-        if let Some(task) = self.peeked.as_ref().or(selected) {
-            let uuid = task.summary.uuid.clone();
+        let task = self.peeked.as_ref().or(selected)?;
+        Some(task.summary.uuid.clone())
+    }
+
+    /// Acknowledges the Task that the detail panel shows, if it shows one.
+    fn see_shown(&mut self, cx: &mut Context<Self>) {
+        if let Some(uuid) = self.shown(cx) {
             self.see(&uuid, cx);
         }
+    }
+
+    /// Opens what a clicked system alert is about, by its `Alert::tag`.
+    fn open_alerted(&mut self, tag: &str, window: &mut Window, cx: &mut Context<Self>) {
+        if tag != change::SEVERAL {
+            self.open_change(tag, window, cx);
+            return;
+        }
+        // A full detail panel covers the bar with the bell.
+        if self.detail == detail::View::Full {
+            self.detail = detail::View::Beside;
+        }
+        self.bell_open = true;
+        cx.notify();
     }
 
     /// Selects and scrolls to the Task if it is in the table.
@@ -1317,7 +1344,7 @@ impl Render for Taskfactory {
             )
             .child(div().flex_1())
             .children(self.update_button(cx))
-            .child(bell::button(&self.unseen, cx))
+            .child(bell::button(&self.unseen, self.bell_open, cx))
             // Off the detail panel, which would cut the focus ring.
             .child(div().mr_2().occlude().child(if searching {
                 div()
@@ -1503,6 +1530,15 @@ impl Render for Taskfactory {
     }
 }
 
+fn notify(alert: Alert, cx: &App) {
+    cx.show_system_notification(SystemNotification {
+        tag: alert.tag.into(),
+        title: alert.title.into(),
+        body: alert.body.into(),
+        actions: Vec::new(),
+    });
+}
+
 /// An app opened from Finder does not get the shell's `PATH`, so add where Homebrew puts `task`.
 #[cfg(target_os = "macos")]
 fn add_homebrew_to_path() {
@@ -1520,6 +1556,8 @@ fn main() {
         .run(|cx| {
             gpui_kit::init(cx);
             theme::init(cx);
+            // Windows shows no system alert of an app without one.
+            cx.set_app_identity("io.github.jaeyong-cho.taskfactory", "taskfactory");
             let quit = if cfg!(target_os = "macos") {
                 "cmd-q"
             } else {
@@ -1557,6 +1595,15 @@ fn main() {
                 // Global, so that the keys work wherever the focus is, or with none.
                 let target = view.clone();
                 cx.on_action(move |_: &Refresh, cx| target.update(cx, Taskfactory::load));
+                let (target, handle) = (view.clone(), window.window_handle());
+                cx.on_system_notification_response(move |response, cx| {
+                    cx.activate(true);
+                    // Fails only once the window is gone.
+                    let _ = handle.update(cx, |_, window, cx| {
+                        window.activate_window();
+                        target.update(cx, |this, cx| this.open_alerted(&response.tag, window, cx))
+                    });
+                });
                 let (target, window) = (view.clone(), window.window_handle());
                 cx.on_action(move |_: &Back, cx| {
                     let target = target.clone();

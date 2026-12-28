@@ -20,6 +20,10 @@ The app checks every 5 seconds whether the tasks have changed, and refreshes whe
 
 A bell at the top lists what happened to tasks since you last saw them, also while the app was closed or showed another machine: a task was created, started, stopped, completed or deleted, gained an annotation, or its due date changed. Tasks outside the active context count too. While a task is listed, a red dot marks its row in the table, and its project and every project above it in the side panel; while the **Projects** folder is folded, the dot shows on it. A click on a line opens the task, and **Mark all as seen** empties the list. A task also leaves the list when the detail panel shows it, or when it is back as you last saw it. What you have seen is kept on this computer for each machine, so the first time you connect to one, the list is empty.
 
+## System alerts
+
+While the app runs, a change also sends a system alert, whether or not its window is in front. It gives the title of the task and what happened to it, or the number of tasks when several changed at once, and a click opens that task or the list of the bell. There is no alert for the task that the detail panel of the active window shows, or for changes found when the app starts or switches to another machine. The app has no switch for the alerts: turn them off in the notification settings of your system. On macOS, only the app bundle sends them, not the bare binary.
+
 ## Attachments
 
 A click on an image or a link to a file in an annotation shows it in a panel over the app: an image, or the text of a text file of up to 1 MiB. The text is syntax highlighted by the file extension. A Markdown file (`.md` or `.markdown`) is shown rendered, and the button in the title switches to its source and back. To close the panel, press Esc, click its close button or click outside it. The button beside the close button opens the file in the default app instead. Other files, such as PDFs, open in the default app right away.
