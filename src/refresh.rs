@@ -15,7 +15,7 @@ use std::time::{Duration, Instant};
 use chrono::{DateTime, Local, NaiveDateTime};
 use serde::{Deserialize, Deserializer, Serialize};
 
-use crate::change::{Snapshot, Tasks};
+use crate::change::{self, Snapshot, Tasks};
 use crate::language::tr;
 use crate::setup::Setup;
 use crate::ssh_config;
@@ -741,10 +741,12 @@ fn snapshots(source: &Source) -> Result<Tasks, Error> {
                 title: task.description,
                 project: task.summary.project,
                 status: task.summary.status,
-                started: task.summary.start.is_some(),
+                entry: task.summary.entry,
+                start: task.summary.start,
+                end: task.summary.end,
                 due: task.due,
                 annotations: task.annotations.iter().map(|a| a.entry).collect(),
-                modified: task.modified,
+                changed_at: task.modified,
             };
             (task.summary.uuid, snapshot)
         });
@@ -758,7 +760,9 @@ fn read(source: &Source, previous: &State) -> Result<State, Error> {
     let all = if previous.refreshed_at.is_some() && previous.revision == revision {
         previous.tasks.clone()
     } else {
-        Arc::new(snapshots(source)?)
+        let mut all = snapshots(source)?;
+        change::carry_times(&previous.tasks, &mut all);
+        Arc::new(all)
     };
     let context = active_context(source)?;
     let filter = context

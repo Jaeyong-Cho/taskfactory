@@ -23,11 +23,16 @@ pub struct Snapshot {
     /// Empty when the Task has none. Moving a Task to another is not a Change.
     pub project: String,
     pub status: Status,
-    pub started: bool,
+    pub entry: Option<DateTime<Local>>,
+    /// When it was started, while it is.
+    pub start: Option<DateTime<Local>>,
+    /// When it was completed or deleted.
+    pub end: Option<DateTime<Local>>,
     pub due: Option<DateTime<Local>>,
     /// When each annotation was added.
     pub annotations: Vec<Option<DateTime<Local>>>,
-    pub modified: Option<DateTime<Local>>,
+    /// The `modified` of the last read that found a Change to the Task, or else of the first one.
+    pub changed_at: Option<DateTime<Local>>,
 }
 
 impl Snapshot {
@@ -68,6 +73,18 @@ impl Change {
         };
         fixed.to_owned()
     }
+
+    /// When this happened to the Task that is `now`, seen before as `seen`. Taskwarrior keeps no
+    /// time of a stop or of a moved deadline.
+    fn time(self, seen: Option<&Snapshot>, now: &Snapshot) -> Option<DateTime<Local>> {
+        match self {
+            Self::Created => now.entry,
+            Self::Started => now.start,
+            Self::Annotated(_) => added(seen, now).flatten().max(),
+            Self::Completed | Self::Deleted => now.end,
+            Self::Stopped | Self::Due => now.changed_at,
+        }
+    }
 }
 
 /// The Unseen Changes of one Task.
@@ -77,7 +94,7 @@ pub struct Unseen {
     pub title: String,
     pub project: String,
     pub changes: Vec<Change>,
-    /// When the Task was last modified.
+    /// When the latest of them happened. `None` for a Task that is gone.
     pub at: Option<DateTime<Local>>,
     /// Whether the Task is deleted or gone, so that it cannot be opened.
     pub deleted: bool,
@@ -131,7 +148,7 @@ impl Seen {
         fs::rename(new, file)
     }
 
-    /// The Tasks among `now` that differ from how they were seen, the latest modified first.
+    /// The Tasks among `now` that differ from how they were seen, the latest changed first.
     pub fn unseen(&self, now: &Tasks) -> Vec<Unseen> {
         let gone = self.0.keys().filter(|uuid| !now.contains_key(*uuid));
         let mut unseen: Vec<Unseen> = now
@@ -141,12 +158,13 @@ impl Seen {
                 let (seen, now) = (self.0.get(uuid), now.get(uuid));
                 let changes = changes(seen, now);
                 let task = now.or(seen)?;
+                let at = now.and_then(|now| changes.iter().filter_map(|c| c.time(seen, now)).max());
                 (!changes.is_empty()).then(|| Unseen {
                     uuid: uuid.clone(),
                     title: task.title.clone(),
                     project: task.project.clone(),
                     changes,
-                    at: task.modified,
+                    at,
                     deleted: now.is_none_or(|now| now.status == Status::Deleted),
                 })
             })
@@ -209,6 +227,26 @@ pub fn alert(previous: &State, now: &State, shown: Option<&str>) -> Option<Alert
     })
 }
 
+/// When each annotation of `now` that `seen` lacks was added.
+fn added<'a>(
+    seen: Option<&'a Snapshot>,
+    now: &'a Snapshot,
+) -> impl Iterator<Item = Option<DateTime<Local>>> + 'a {
+    let entries = now.annotations.iter().copied();
+    entries.filter(move |entry| seen.is_none_or(|seen| !seen.annotations.contains(entry)))
+}
+
+/// Keeps the `changed_at` of each Task of the read `previous` that has had no Change since.
+pub(crate) fn carry_times(previous: &Tasks, now: &mut Tasks) {
+    for (uuid, task) in now {
+        if let Some(before) = previous.get(uuid)
+            && changes(Some(before), Some(task)).is_empty()
+        {
+            task.changed_at = before.changed_at;
+        }
+    }
+}
+
 /// What happened to a Task between these two reads of it. `None` is a read without it.
 fn changes(seen: Option<&Snapshot>, now: Option<&Snapshot>) -> Vec<Change> {
     let Some(now) = now else {
@@ -222,18 +260,14 @@ fn changes(seen: Option<&Snapshot>, now: Option<&Snapshot>) -> Vec<Change> {
     if seen.is_none() {
         changes.push(Change::Created);
     }
-    let started = seen.is_some_and(|seen| seen.started);
-    if now.open() && now.started && !started {
+    let started = seen.is_some_and(|seen| seen.start.is_some());
+    if now.open() && now.start.is_some() && !started {
         changes.push(Change::Started);
     }
-    if now.open() && !now.started && started && seen.is_some_and(Snapshot::open) {
+    if now.open() && now.start.is_none() && started && seen.is_some_and(Snapshot::open) {
         changes.push(Change::Stopped);
     }
-    let added = now
-        .annotations
-        .iter()
-        .filter(|entry| seen.is_none_or(|seen| !seen.annotations.contains(entry)))
-        .count();
+    let added = added(seen, now).count();
     if added > 0 {
         changes.push(Change::Annotated(added));
     }

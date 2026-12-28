@@ -12,10 +12,12 @@ fn tasks(title: &str) -> Tasks {
         title: title.to_owned(),
         project: "home".to_owned(),
         status: Status::Pending,
-        started: true,
+        entry: at,
+        start: at,
+        end: None,
         due: at,
         annotations: vec![at, None],
-        modified: at,
+        changed_at: at,
     };
     Tasks::from([(title.to_owned(), task)])
 }
@@ -35,7 +37,7 @@ fn a_saved_record_loads_again_from_a_directory_that_was_not_there() {
 
     assert_eq!(changes(&seen, &tasks("one")), []);
     let mut now = tasks("one");
-    now.get_mut("one").unwrap().started = false;
+    now.get_mut("one").unwrap().start = None;
     assert_eq!(
         changes(&seen, &now),
         [("one".to_owned(), vec![Change::Stopped])]

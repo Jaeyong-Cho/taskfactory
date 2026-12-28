@@ -1368,9 +1368,9 @@ fn compares_tasks_outside_the_context_and_leaves_the_source_unchanged() {
 #[test]
 fn the_latest_changed_task_comes_first_and_a_purged_one_keeps_its_title() {
     let fixture = Fixture::new();
-    fixture.add(&["modified:2026-01-01", "purged"]);
-    fixture.add(&["modified:2026-01-02", "older"]);
-    fixture.add(&["modified:2026-01-03", "newer"]);
+    fixture.add(&["entry:2026-01-01", "purged"]);
+    fixture.add(&["entry:2026-01-02", "older"]);
+    fixture.add(&["entry:2026-01-03", "newer"]);
     let seen = Seen::new(&Default::default());
     let first = fixture.refresh();
     let titles = |seen: &Seen, state| {
@@ -1386,7 +1386,36 @@ fn the_latest_changed_task_comes_first_and_a_purged_one_keeps_its_title() {
     let state = refresh(first, &fixture.config);
 
     assert_eq!(unseen(&seen, &state), [entry("purged", &[Change::Deleted])]);
-    assert!(seen.unseen(&state.tasks)[0].deleted);
+    let gone = &seen.unseen(&state.tasks)[0];
+    assert!(gone.deleted);
+    // When it went is not known.
+    assert_eq!(gone.at, None);
+}
+
+#[test]
+fn an_edit_that_is_not_a_change_moves_neither_the_line_nor_its_time() {
+    let fixture = Fixture::new();
+    fixture.add(&["entry:2026-01-01", "modified:2026-01-01", "old"]);
+    fixture.add(&["entry:2026-01-01", "modified:2026-01-01", "stopped"]);
+    fixture.task(&[&fixture.uuid("stopped"), "start"]);
+    let first = fixture.refresh();
+    let seen = Seen::new(&first.tasks);
+    fixture.task(&[&fixture.uuid("old"), "annotate", "note"]);
+    fixture.task(&[&fixture.uuid("stopped"), "stop"]);
+    let changed = refresh(first, &fixture.config);
+    let listed = |state: &State| {
+        let unseen = seen.unseen(&state.tasks).into_iter();
+        unseen.map(|task| (task.title, task.at)).collect::<Vec<_>>()
+    };
+    let before = listed(&changed);
+
+    // `modified` is in whole seconds.
+    std::thread::sleep(Duration::from_millis(1100));
+    for title in ["old", "stopped"] {
+        fixture.task(&[&fixture.uuid(title), "modify", "+tag", "priority:H"]);
+    }
+
+    assert_eq!(listed(&refresh(changed, &fixture.config)), before);
 }
 
 #[test]

@@ -12,10 +12,12 @@ fn task(title: &str) -> Snapshot {
         title: title.to_owned(),
         project: String::new(),
         status: Status::Pending,
-        started: false,
+        entry: None,
+        start: None,
+        end: None,
         due: None,
         annotations: Vec::new(),
-        modified: None,
+        changed_at: None,
     }
 }
 
@@ -32,7 +34,7 @@ fn read(tasks: &[(&str, Snapshot)]) -> State {
 
 fn started(title: &str) -> Snapshot {
     Snapshot {
-        started: true,
+        start: Some(Local::now()),
         ..task(title)
     }
 }
