@@ -2,6 +2,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod attachment;
+mod bell;
 mod detail;
 mod graphs;
 mod notice;
@@ -12,6 +13,7 @@ mod viewer;
 use std::collections::HashSet;
 use std::mem;
 use std::path::PathBuf;
+use std::rc::Rc;
 use std::time::Duration;
 
 use chrono::{DateTime, Local, NaiveDate};
@@ -27,6 +29,7 @@ use gpui_kit::component::{
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
+use taskfactory::change::{Seen, Unseen};
 use taskfactory::filter::{Activity, Filter};
 use taskfactory::language::{Language, tr};
 use taskfactory::layout::{Layout, WindowSize};
@@ -219,6 +222,16 @@ struct Taskfactory {
     /// start folded.
     unfolded: HashSet<String>,
     side_open: bool,
+    /// The Tasks of the attached machine as the user last acknowledged them. `None` until they
+    /// are first read, which takes all of them as seen.
+    seen: Option<Seen>,
+    /// How the `State`'s Tasks differ from `seen`.
+    unseen: Rc<Vec<Unseen>>,
+    /// A Task that the table does not list, such as one outside the Context, shown in the
+    /// detail panel.
+    peeked: Option<refresh::Task>,
+    /// Of the `peeked` Task on its way. Replacing it cancels the older load.
+    peek_load: Option<Task<()>>,
     /// Selecting a Task opens the detail panel. It shows only while the table has that Task.
     detail: detail::View,
     /// The widths of the panels whose edge the user has dragged and the language they have
@@ -274,9 +287,12 @@ impl Taskfactory {
             TableEvent::ColumnWidthsChanged(widths) => {
                 table.update(cx, |table, _| table.delegate_mut().widths = widths.clone());
             }
-            // An open panel stays as it is, such as full when a dependency is followed.
-            TableEvent::SelectRow(_) if this.detail == detail::View::Closed => {
-                this.detail = detail::View::Beside
+            TableEvent::SelectRow(_) => {
+                this.unpeek();
+                // An open panel stays as it is, such as full when a dependency is followed.
+                if this.detail == detail::View::Closed {
+                    this.detail = detail::View::Beside
+                }
             }
             _ => {}
         })
@@ -315,6 +331,10 @@ impl Taskfactory {
             unfolded: HashSet::from(["machines".to_owned(), "activity".to_owned()]),
             side_open: true,
             detail: detail::View::Closed,
+            seen: None,
+            unseen: Rc::default(),
+            peeked: None,
+            peek_load: None,
             layout,
             layout_changed: false,
             table,
@@ -338,6 +358,8 @@ impl Taskfactory {
             if window.is_window_active() {
                 this.load(cx);
                 this.update_check = Self::check_updates(cx);
+                // To see what the detail panel shows, also while a refresh is under way.
+                cx.notify();
             }
         })
         .detach();
@@ -555,6 +577,18 @@ impl Taskfactory {
                         None => {}
                     }
                 }
+                if this.state.refreshed_at.is_some() {
+                    let tasks = &this.state.tasks;
+                    this.seen.get_or_insert_with(|| Seen::new(tasks));
+                    this.recount(cx);
+                }
+                // Before the rows are listed anew, which may close the panel on a changed Task.
+                if cx.active_window().is_some() {
+                    this.see_shown(cx);
+                }
+                if let Some(task) = &this.peeked {
+                    this.peek(task.summary.uuid.clone(), cx);
+                }
                 this.show_rows(cx);
             });
         }));
@@ -591,6 +625,8 @@ impl Taskfactory {
         self.refresh_load = None;
         self.search_load = None;
         self.file_load = None;
+        self.seen = None;
+        self.unseen = Rc::default();
         self.setup_error = None;
         self.state = State {
             machines: mem::take(&mut self.state.machines),
@@ -736,6 +772,88 @@ impl Taskfactory {
         self.load_page(cx);
     }
 
+    /// Opens the Task of an Unseen Change. A deleted one cannot be opened, so it is seen.
+    fn open_change(&mut self, uuid: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let unseen = self.unseen.iter().find(|task| task.uuid == uuid);
+        if unseen.is_some_and(|task| task.deleted) {
+            self.see(uuid, cx);
+        } else if self.state.summaries.iter().any(|task| task.uuid == uuid) {
+            self.unpeek();
+            self.open(uuid, window, cx);
+        } else {
+            self.peek(uuid.to_owned(), cx);
+        }
+    }
+
+    /// Reads a Task that the table does not list and shows it in the detail panel.
+    fn peek(&mut self, uuid: String, cx: &mut Context<Self>) {
+        let (config, blocking) = (self.config.clone(), self.state.blocking.clone());
+        let work = cx.background_spawn(async move { refresh::page(&config, &[uuid], &blocking) });
+        self.peek_load = Some(cx.spawn(async move |this, cx| {
+            let page = work.await;
+            // Fails only once the window is gone.
+            let _ = this.update(cx, |this, cx| {
+                match page {
+                    Ok(mut tasks) => {
+                        this.peeked = tasks.pop();
+                        if this.peeked.is_some() {
+                            this.selecting = None;
+                            this.table.update(cx, |table, cx| table.clear_selection(cx));
+                            if this.detail == detail::View::Closed {
+                                this.detail = detail::View::Beside;
+                            }
+                        }
+                    }
+                    Err(error) => this.page_error = Some(error),
+                }
+                cx.notify();
+            });
+        }));
+    }
+
+    fn unpeek(&mut self) {
+        self.peeked = None;
+        self.peek_load = None;
+    }
+
+    /// Lists anew how the Tasks differ from how they were seen.
+    fn recount(&mut self, cx: &mut Context<Self>) {
+        let unseen = self.seen.as_ref().map(|s| s.unseen(&self.state.tasks));
+        self.unseen = Rc::new(unseen.unwrap_or_default());
+        cx.notify();
+    }
+
+    /// Acknowledges the Changes of the Task.
+    fn see(&mut self, uuid: &str, cx: &mut Context<Self>) {
+        if !self.unseen.iter().any(|task| task.uuid == uuid) {
+            return;
+        }
+        if let Some(seen) = &mut self.seen {
+            seen.see(uuid, &self.state.tasks);
+        }
+        self.recount(cx);
+    }
+
+    fn see_all(&mut self, cx: &mut Context<Self>) {
+        if let Some(seen) = &mut self.seen {
+            seen.see_all(&self.state.tasks);
+        }
+        self.recount(cx);
+    }
+
+    /// Acknowledges the Task that the detail panel shows, if it shows one.
+    fn see_shown(&mut self, cx: &mut Context<Self>) {
+        let table = self.table.read(cx);
+        let selected = table
+            .selected_row()
+            .filter(|_| self.detail != detail::View::Closed)
+            .and_then(|row| table.delegate().tasks.get(row));
+        if let Some(task) = self.peeked.as_ref().or(selected) {
+            let uuid = task.summary.uuid.clone();
+            self.see(&uuid, cx);
+        }
+    }
+
     /// Selects and scrolls to the Task if it is in the table.
     fn select(&self, uuid: &str, cx: &mut Context<Self>) -> bool {
         self.table.update(cx, |table, cx| {
@@ -819,6 +937,7 @@ impl Taskfactory {
         self.page = 0;
         self.turned = true;
         self.selecting = None;
+        self.unpeek();
         // The rows are what the user now looks for.
         if self.detail == detail::View::Full {
             self.detail = detail::View::Beside;
@@ -890,7 +1009,10 @@ impl Taskfactory {
         });
         // The table selects the Task again once it is back, which is not to open the panel.
         // A Task yet to be selected, such as a followed dependency, leaves the panel as it is.
-        if self.table.read(cx).selected_row().is_none() && self.selecting.is_none() {
+        if self.table.read(cx).selected_row().is_none()
+            && self.selecting.is_none()
+            && self.peeked.is_none()
+        {
             self.detail = detail::View::Closed;
         }
     }
@@ -989,12 +1111,16 @@ fn window_bounds(saved: WindowSize, cx: &App) -> WindowBounds {
 
 impl Render for Taskfactory {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if window.is_window_active() {
+            self.see_shown(cx);
+        }
         let table = self.table.read(cx);
         let tasks = &table.delegate().tasks;
         // Not by the table's Tasks, which are still on their way at first.
         let empty = self.rows.is_empty();
         let selected = table.selected_row().and_then(|row| tasks.get(row));
-        let detailed = selected.filter(|_| self.detail != detail::View::Closed);
+        let shown = selected.filter(|_| self.detail != detail::View::Closed);
+        let detailed = self.peeked.as_ref().or(shown);
         // The detail panel takes the table's place.
         let full = detailed.is_some() && self.detail == detail::View::Full;
         // Stays when the `Filter` leaves no rows, being the way back.
@@ -1143,6 +1269,7 @@ impl Render for Taskfactory {
             )
             .child(div().flex_1())
             .children(self.update_button(cx))
+            .child(bell::button(&self.unseen, cx))
             // Off the detail panel, which would cut the focus ring.
             .child(div().mr_2().occlude().child(if searching {
                 div()
@@ -1191,7 +1318,7 @@ impl Render for Taskfactory {
                         } else {
                             IconName::PanelRightOpen
                         })
-                        .disabled(selected.is_none())
+                        .disabled(selected.is_none() && self.peeked.is_none())
                         .tooltip(if detailed.is_some() {
                             tr("Hide the detail panel", "상세 패널 접기")
                         } else {
@@ -1201,6 +1328,7 @@ impl Render for Taskfactory {
                             this.detail = if this.detail == detail::View::Closed {
                                 detail::View::Beside
                             } else {
+                                this.unpeek();
                                 detail::View::Closed
                             };
                             cx.notify();
