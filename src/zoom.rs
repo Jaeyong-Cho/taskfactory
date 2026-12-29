@@ -12,6 +12,8 @@ use crate::{Taskfactory, detail, timeline_view};
 /// The state of the two dialogs.
 #[derive(Default)]
 pub struct Zoom {
+    /// Whether the Timeline's dialog is open.
+    pub open: bool,
     /// Its own, the Timeline behind keeping its handle.
     pub scroll: timeline_view::Scroll,
     /// The Task whose dependencies the Timeline in the dialog draws.
@@ -24,7 +26,7 @@ pub struct Zoom {
 pub struct Detail {
     uuid: String,
     /// The one before stays until the Task of `uuid` arrives.
-    task: Option<refresh::Task>,
+    pub task: Option<refresh::Task>,
     /// Apart from that of the detail panel.
     trail: Trail,
     /// Of the Task on its way. Replacing it cancels the older load.
@@ -36,6 +38,7 @@ impl Taskfactory {
     pub fn expand_timeline(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.zoom.selected = self.shown(cx);
         self.zoom.scroll.follow(&self.timeline_scroll);
+        self.zoom.open = true;
         let this = cx.weak_entity();
         window.open_dialog(cx, move |dialog, window, cx| {
             let viewport = window.viewport_size();
@@ -49,6 +52,7 @@ impl Taskfactory {
                 .on_close(move |_, _, cx| {
                     // Fails only once the window is gone.
                     let _ = closed.update(cx, |this, cx| {
+                        this.zoom.open = false;
                         this.timeline_scroll.follow(&this.zoom.scroll);
                         cx.notify();
                     });
@@ -70,6 +74,7 @@ impl Taskfactory {
             self.layout.scale,
             &self.state.tasks,
             self.zoom.selected.as_deref(),
+            &self.unseen,
             &self.zoom.scroll,
             false,
             window,
@@ -236,12 +241,11 @@ mod tests {
         cx.run_until_parked();
     }
 
-    #[gpui_kit::test]
-    fn the_timeline_dialog_shows_tasks_over_it(cx: &mut TestAppContext) {
-        let dir = tempfile::tempdir().unwrap();
-        let config = source(dir.path());
-        add(&config, &["project:other", "blocker"]);
-        add(&config, &["project:mine", "depends:1", "blocked"]);
+    /// A window on the Timeline of the Source.
+    fn timeline_window(
+        config: Config,
+        cx: &mut TestAppContext,
+    ) -> (Entity<Taskfactory>, &mut VisualTestContext) {
         cx.executor().allow_parking();
         cx.update(|cx| {
             gpui_kit::init(cx);
@@ -257,9 +261,19 @@ mod tests {
             made = Some(view.clone());
             gpui_kit::base::Root::new(view, window, cx)
         });
-        let view = made.unwrap();
         cx.simulate_resize(size(px(1400.), px(800.)));
+        cx.update(|window, _| window.activate_window());
         settle(cx);
+        (made.unwrap(), cx)
+    }
+
+    #[gpui_kit::test]
+    fn the_timeline_dialog_shows_tasks_over_it(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let config = source(dir.path());
+        add(&config, &["project:other", "blocker"]);
+        add(&config, &["project:mine", "depends:1", "blocked"]);
+        let (view, cx) = timeline_window(config, cx);
         let uuid = |cx: &VisualTestContext, title: &str| {
             view.read_with(cx, |this, _| {
                 let mut tasks = this.state.tasks.iter();
@@ -364,5 +378,38 @@ mod tests {
         cx.simulate_click(outside, Modifiers::default());
         settle(cx);
         assert!(!dialog_open(cx));
+    }
+
+    #[gpui_kit::test]
+    fn a_task_shown_in_the_detail_dialog_is_seen(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let config = source(dir.path());
+        add(&config, &["changed"]);
+        let (view, cx) = timeline_window(config.clone(), cx);
+        let uuid = view.read_with(cx, |this, _| {
+            this.state.tasks.keys().next().unwrap().clone()
+        });
+        let unseen = |cx: &VisualTestContext| view.read_with(cx, |this, _| this.unseen.len());
+
+        // The panel shows the Task, then the Timeline's dialog covers it.
+        cx.update(|window, cx| view.update(cx, |this, cx| this.show_task(&uuid, window, cx)));
+        settle(cx);
+        cx.update(|window, cx| view.update(cx, |this, cx| this.expand_timeline(window, cx)));
+        settle(cx);
+        let mut annotate = Command::new(&config.local_task);
+        assert!(
+            annotate
+                .args(["1", "annotate", "news"])
+                .status()
+                .unwrap()
+                .success()
+        );
+        view.update(cx, |this, cx| this.load(cx));
+        settle(cx);
+        assert_eq!(unseen(cx), 1);
+
+        cx.update(|window, cx| view.update(cx, |this, cx| this.show_task(&uuid, window, cx)));
+        settle(cx);
+        assert_eq!(unseen(cx), 0);
     }
 }

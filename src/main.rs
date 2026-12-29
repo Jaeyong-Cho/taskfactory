@@ -1221,6 +1221,7 @@ impl Render for Taskfactory {
                 self.layout.scale,
                 &self.state.tasks,
                 shown,
+                &self.unseen,
                 &self.timeline_scroll,
                 true,
                 window,

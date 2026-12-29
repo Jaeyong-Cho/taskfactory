@@ -13,7 +13,7 @@ use gpui_kit::component::{
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use taskfactory::change::{Snapshot, Tasks};
+use taskfactory::change::{self, Snapshot, Tasks, UnseenTask};
 use taskfactory::language::tr;
 use taskfactory::refresh::Status;
 use taskfactory::timeline::{Line, Row, Scale, Shape, Tick, Timeline, keep_in_view};
@@ -147,14 +147,15 @@ fn arrows(canvas: &Canvas, selected: &str, color: Hsla) -> impl IntoElement + us
     .size_full()
 }
 
-/// `selected` is the Task whose dependencies are drawn. With `expand`, there is a button that grows
-/// the Timeline into a dialog.
+/// `selected` is the Task whose dependencies are drawn. The rows of the `unseen` Tasks get a red
+/// dot. With `expand`, there is a button that grows the Timeline into a dialog.
 #[allow(clippy::too_many_arguments)]
 pub fn view(
     mut timeline: Timeline,
     scale: Scale,
     tasks: &Tasks,
     selected: Option<&str>,
+    unseen: &[UnseenTask],
     scroll: &Scroll,
     expand: bool,
     window: &Window,
@@ -257,7 +258,14 @@ pub fn view(
                     .when(selected == Some(&row.uuid), |line| {
                         line.bg(theme.primary.opacity(0.1))
                     })
-                    .children(task(&canvas, row, cx)),
+                    .children(task(&canvas, row, cx))
+                    // Stays at the left edge of the view, over what is scrolled under it.
+                    .children(change::find(unseen, &row.uuid).map(|_| {
+                        theme::red_dot(cx)
+                            .absolute()
+                            .left(px(canvas.scrolled.x + 8.))
+                            .top(px(LINE_HEIGHT / 2. - 4.))
+                    })),
             }
         }))
         .child(
