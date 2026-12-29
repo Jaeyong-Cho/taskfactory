@@ -18,17 +18,35 @@ The app checks every 5 seconds whether the tasks have changed, and refreshes whe
 
 ## Unseen changes
 
-A bell at the top lists what happened to tasks since you last saw them, also while the app was closed or showed another machine: a task was created, started, stopped, completed or deleted, gained an annotation, or its due date changed. Tasks outside the active context count too. While a task is listed, a red dot marks its row in the table, and its project and every project above it in the side panel; while the **Projects** folder is folded, the dot shows on it. A click on a line opens the task, and **Mark all as seen** empties the list. A task also leaves the list when the detail panel shows it, or when it is back as you last saw it. What you have seen is kept on this computer for each machine, so the first time you connect to one, the list is empty.
+A bell at the top lists what happened to tasks since you last saw them, also while the app was closed or showed another machine: a task was created, started, stopped, completed or deleted, gained an annotation, or its due date changed. Tasks outside the active context count too. While a task is listed, a red dot marks its row in the table, and its project and every project above it in the side panel; while the **Projects** folder is folded, the dot shows on it. A click on a line opens the task, and **Mark all as seen** empties the list. A task also leaves the list when the detail panel or the detail dialog of the [Timeline](#timeline) shows it, or when it is back as you last saw it. What you have seen is kept on this computer for each machine, so the first time you connect to one, the list is empty.
 
 ## System alerts
 
-While the app runs, a change also sends a system alert, whether or not its window is in front. It gives the title of the task and what happened to it, or the number of tasks when several changed at once, and a click opens that task or the list of the bell. There is no alert for the task that the detail panel of the active window shows, or for changes found when the app starts or switches to another machine. To turn the alerts off, click the settings button at the top right and uncheck **System alerts**; the red dots and the list of the bell stay. The app remembers your choice.
+While the app runs, a change also sends a system alert, whether or not its window is in front. It gives the title of the task and what happened to it, or the number of tasks when several changed at once, and a click opens that task or the list of the bell. There is no alert for the task whose details the active window shows, or for changes found when the app starts or switches to another machine. To turn the alerts off, click the settings button at the top right and uncheck **System alerts**; the red dots and the list of the bell stay. The app remembers your choice.
 
 On macOS, only the app bundle sends alerts, not the bare binary. macOS asks for permission when the app sends its first alert, with a notification in the top right corner of the screen that is easy to miss, and that alert is not shown. If none arrive, pick **Open notification settings** from the settings button and allow them for taskfactory. The item opens the notification settings on Windows too; Linux has no common place for them, so the menu leaves it out there.
 
 ## Attachments
 
 A click on an image or a link to a file in an annotation shows it in a panel over the app: an image, or the text of a text file of up to 1 MiB. The text is syntax highlighted by the file extension. A Markdown file (`.md` or `.markdown`) is shown rendered, and the button in the title switches to its source and back. To close the panel, press Esc, click its close button or click outside it. The button beside the close button opens the file in the default app instead. Other files, such as PDFs, open in the default app right away.
+
+## Timeline
+
+The Timeline button at the top shows the tasks on a time axis in the table's place, and a second click brings the table back. The side panel's filters and the search apply to it as to the table, and it shows every task they leave, without pages. It opens with now in view, marked by a red line; scroll sideways for the past and the future. The axis reaches five years either way: a date beyond that, such as `due:someday`, is drawn at its end, and hovering tells the real one.
+
+The buttons above it pick what a column is: **Hours**, **Days** (the default), **Weeks** (from Monday) or **Months**. The time in view stays in view, and **Today** brings now back. The next launch starts with the Timeline or the table as you left it, on the same scale.
+
+| Task | Shown as |
+| --- | --- |
+| Completed | A bar from its creation to its completion, the same span as **Elapsed** in the table |
+| Active | A bar from its start to now, and a pale bar from now to the deadline |
+| Not started, with `scheduled` and `due` | A pale bar from the one to the other |
+| Not started, with one of them | A mark at that time |
+| Not started, with neither | Its title under **Undated** |
+
+A flag marks each deadline. An open task past its deadline is red. Tasks are grouped by project, in the order they begin; the undated ones follow in each group, each after the tasks it depends on. Hover over a bar or mark to see the title and dates, and click it to open the task in the detail panel. Arrows join the task in the panel to the tasks it depends on and to those that depend on it, each pointing at the task that waits. Tasks the filters hide get none. The row of a task with an unseen change has a red dot.
+
+The button with two arrows, at the end of those above the Timeline, expands it into a dialog that nearly fills the window, at the same scale and time. A click on a task there opens its details in a smaller dialog on top. Following a dependency changes what that dialog shows, with a way back, and leaves the filters as they are. A task shown in this dialog counts as seen. Esc or a click outside closes the dialog on top only.
 
 ## Activity
 

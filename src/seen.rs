@@ -71,12 +71,18 @@ impl Taskfactory {
         self.seen_changed(cx);
     }
 
-    /// The UUID of the Task that the detail panel shows, if it shows one.
+    /// The UUID of the Task whose detail the user sees, if any: in the dialog over the
+    /// Timeline's, or else in the detail panel, which the Timeline's dialog covers.
     pub fn shown(&self, cx: &App) -> Option<String> {
-        Some(self.detailed(cx)?.summary.uuid.clone())
+        let task = match &self.expanded.detail {
+            Some(dialog) => dialog.task.as_ref(),
+            None if self.expanded.open => None,
+            None => self.detailed(cx),
+        };
+        Some(task?.summary.uuid.clone())
     }
 
-    /// Acknowledges what the user sees in the detail panel of a window that is `active`, and
+    /// Acknowledges what the user sees the detail of in a window that is `active`, and
     /// remembers what it shows in one that is not.
     pub fn see_shown(&mut self, active: bool, cx: &mut Context<Self>) {
         let shown = self.shown(cx);

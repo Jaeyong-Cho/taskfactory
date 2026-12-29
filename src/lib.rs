@@ -10,5 +10,6 @@ mod ssh_config;
 pub mod stats;
 #[cfg(windows)]
 mod task_exe;
+pub mod timeline;
 pub mod trail;
 pub mod update;

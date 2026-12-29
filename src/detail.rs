@@ -20,7 +20,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use taskfactory::annotation::{file_path, markdown};
 use taskfactory::language::tr;
-use taskfactory::refresh::{Annotation, Config, Dependency, Summary, Task};
+use taskfactory::refresh::{Annotation, Config, Dependency, Error, Summary, Task};
 
 const MIN_WIDTH: f32 = 280.;
 const MAX_WIDTH: f32 = 800.;
@@ -67,34 +67,7 @@ pub fn panel(
     config: &Config,
     cx: &Context<Taskfactory>,
 ) -> impl IntoElement {
-    let content = v_flex().size_full().gap_4().px_3().pt_3().text_sm();
-    // Each Task scrolls from its own top.
-    let id = SharedString::from(task.summary.uuid.clone());
-    let content = content
-        .children(previous.map(|previous| back(previous, cx)))
-        .child(
-            div()
-                .text_lg()
-                .font_semibold()
-                .child(task.description.clone()),
-        )
-        .child(attributes(task, Local::now(), cx))
-        .children((!task.dependencies.is_empty()).then(|| {
-            section(tr("Depends on", "의존하는 Task"), cx).children(
-                task.dependencies
-                    .iter()
-                    .map(|item| dependency(task, item, summaries, cx)),
-            )
-        }))
-        .children((!task.annotations.is_empty()).then(|| {
-            let uuid = &task.summary.uuid;
-            section("Annotation", cx).children(
-                task.annotations
-                    .iter()
-                    .enumerate()
-                    .map(|(index, item)| annotation(uuid, index, item, config, cx)),
-            )
-        }));
+    let content = content(task, summaries, previous, config, cx);
     let (width, icon, notice, update) = match frame {
         Frame::Beside(width) => (Some(width), None, None, None),
         Frame::Full {
@@ -150,12 +123,7 @@ pub fn panel(
         })
         .child(title_bar)
         .children(notice.map(|notice| div().px_3().pt_2().child(notice)))
-        .child(
-            div()
-                .flex_1()
-                .min_h_0()
-                .child(content.overflow_y_scrollbar().id(id)),
-        )
+        .child(div().flex_1().min_h_0().child(content))
         .children(width.map(|_| {
             resize_handle("detail-edge", Axis::Horizontal)
                 .inside(HandleEdge::Leading)
@@ -163,6 +131,45 @@ pub fn panel(
                     cx.new(|_| drag.clone())
                 })
         }))
+}
+
+/// What the panel says of the Task, scrolling under the way back to `previous`.
+pub fn content(
+    task: &Task,
+    summaries: &[Summary],
+    previous: Option<&str>,
+    config: &Config,
+    cx: &Context<Taskfactory>,
+) -> impl IntoElement + use<> {
+    let content = v_flex().size_full().gap_4().px_3().pt_3().text_sm();
+    // Each Task scrolls from its own top.
+    let id = SharedString::from(task.summary.uuid.clone());
+    let content = content
+        .children(previous.map(|previous| back(previous, cx)))
+        .child(
+            div()
+                .text_lg()
+                .font_semibold()
+                .child(task.description.clone()),
+        )
+        .child(attributes(task, Local::now(), cx))
+        .children((!task.dependencies.is_empty()).then(|| {
+            section(tr("Depends on", "의존하는 Task"), cx).children(
+                task.dependencies
+                    .iter()
+                    .map(|item| dependency(task, item, summaries, cx)),
+            )
+        }))
+        .children((!task.annotations.is_empty()).then(|| {
+            let uuid = &task.summary.uuid;
+            section("Annotation", cx).children(
+                task.annotations
+                    .iter()
+                    .enumerate()
+                    .map(|(index, item)| annotation(uuid, index, item, config, cx)),
+            )
+        }));
+    content.overflow_y_scrollbar().id(id)
 }
 
 /// A part of the panel under its own heading.
@@ -232,6 +239,23 @@ fn attributes(task: &Task, now: DateTime<Local>, cx: &App) -> impl IntoElement {
             let name = div().text_color(cx.theme().muted_foreground).child(name);
             Some(DescriptionItem::new(name.into_any_element()).value(value?))
         }))
+}
+
+/// Why a Task could not be read, in the place of `content`.
+pub fn failed(
+    error: &Error,
+    previous: Option<&str>,
+    cx: &Context<Taskfactory>,
+) -> impl IntoElement + use<> {
+    let (problem, remedy) = error.explained();
+    v_flex()
+        .gap_4()
+        .px_3()
+        .pt_3()
+        .text_sm()
+        .children(previous.map(|previous| back(previous, cx)))
+        .child(div().text_color(cx.theme().red).child(problem))
+        .child(remedy)
 }
 
 /// The way back to the Task titled `previous`.

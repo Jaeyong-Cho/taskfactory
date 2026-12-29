@@ -7,6 +7,7 @@ use std::path::Path;
 use serde::{Deserialize, Serialize};
 
 use crate::language::Language;
+use crate::timeline::Scale;
 
 /// The size the window had when the app quit. Its position is not remembered.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -22,7 +23,8 @@ pub enum WindowSize {
 }
 
 /// The widths of the panels and the language, `None` for one the user has not set, whether system
-/// alerts are off, and the size of the window.
+/// alerts are off, the size of the window, whether the Timeline shows in the table's place, and its
+/// scale.
 #[derive(Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Layout {
     pub side_width: Option<f32>,
@@ -32,6 +34,10 @@ pub struct Layout {
     pub alerts_off: bool,
     #[serde(default)]
     pub window: WindowSize,
+    #[serde(default)]
+    pub timeline: bool,
+    #[serde(default)]
+    pub scale: Scale,
 }
 
 impl Layout {

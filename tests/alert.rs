@@ -16,6 +16,8 @@ fn task(title: &str) -> Snapshot {
         start: None,
         end: None,
         due: None,
+        scheduled: None,
+        depends: Vec::new(),
         annotations: Vec::new(),
         changed_at: None,
     }
