@@ -1,7 +1,7 @@
 //! What the Timeline draws of the Tasks: which bars and marks, on which lines, over which days.
 //! Independent of GPUI.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use chrono::{
     DateTime, Datelike as _, Days, Local, Months, NaiveDate, NaiveDateTime, NaiveTime, TimeDelta,
@@ -151,6 +151,28 @@ impl Timeline {
         let before = before.saturating_sub(DAYS_BEFORE as u32);
         self.first = self.first - Days::new(before.into());
         self.days += before + after.saturating_sub(DAYS_AFTER as u32);
+    }
+
+    /// The arrows of the Task `selected`, each from the line of a Task to that of one that depends
+    /// on it: what it waits for and what waits for it. A Task without a line gets none.
+    pub fn arrows(&self, selected: &str, tasks: &Tasks) -> Vec<(usize, usize)> {
+        let drawn = self.lines.iter().enumerate();
+        let drawn = drawn.filter_map(|(line, drawn)| match drawn {
+            Line::Task(row) => Some((&*row.uuid, line)),
+            _ => None,
+        });
+        let drawn: HashMap<&str, usize> = drawn.collect();
+        let Some(&at) = drawn.get(selected) else {
+            return Vec::new();
+        };
+        let depends = |uuid: &str| tasks.get(uuid).map_or(&[][..], |task| &task.depends);
+        let waited = depends(selected).iter();
+        let waited = waited.filter_map(|uuid| Some((*drawn.get(&**uuid)?, at)));
+        let waiting = drawn.iter();
+        let waiting = waiting.filter(|(uuid, _)| depends(uuid).iter().any(|on| on == selected));
+        let mut arrows: Vec<_> = waited.chain(waiting.map(|(_, &line)| (at, line))).collect();
+        arrows.sort();
+        arrows
     }
 
     /// How many days of local time lie between the start of the axis and `at`.

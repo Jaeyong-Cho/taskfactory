@@ -44,7 +44,7 @@ The buttons above it pick what a column is: **Hours**, **Days** (the default), *
 | Not started, with one of them | A mark at that time |
 | Not started, with neither | Its title under **Undated** |
 
-A flag marks each deadline. An open task past its deadline is red. Tasks are grouped by project, in the order they begin; the undated ones follow in each group, each after the tasks it depends on. Hover over a bar or mark to see the title and dates, and click it to open the task in the detail panel.
+A flag marks each deadline. An open task past its deadline is red. Tasks are grouped by project, in the order they begin; the undated ones follow in each group, each after the tasks it depends on. Hover over a bar or mark to see the title and dates, and click it to open the task in the detail panel. Arrows join the task in the panel to the tasks it depends on and to those that depend on it, each pointing at the task that waits. Tasks the filters hide get none.
 
 ## Activity
 

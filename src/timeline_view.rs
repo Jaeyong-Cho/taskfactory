@@ -26,6 +26,10 @@ const HEADER_HEIGHT: f32 = 24.;
 const MIN_BAR_WIDTH: f32 = 10.;
 /// How far from the left edge now is when the Timeline opens.
 const NOW_FROM_LEFT: f32 = 240.;
+/// Where the chip of a Task without a date starts, from the left edge of the view.
+const CHIP_LEFT: f32 = 24.;
+/// How far an arrow runs straight out of one Task and into another before it turns.
+const ARROW_BEND: f32 = 20.;
 
 /// Where the Timeline is scrolled to.
 #[derive(Default)]
@@ -75,6 +79,66 @@ impl Canvas<'_> {
     fn x(&self, at: DateTime<Local>) -> f32 {
         self.timeline.days_to(at) * self.day_width
     }
+
+    /// Where an arrow enters and where it leaves what the line draws.
+    fn ends(&self, line: usize) -> Option<(Point<f32>, Point<f32>)> {
+        let Line::Task(row) = &self.timeline.lines[line] else {
+            return None;
+        };
+        let y = HEADER_HEIGHT + (line as f32 + 0.5) * LINE_HEIGHT;
+        // The width of a chip is not known here, so arrows meet its left edge both ways.
+        let chip = self.scrolled.x + CHIP_LEFT;
+        let mut ends = None::<(f32, f32)>;
+        for shape in &row.shapes {
+            let (from, to) = shape.span();
+            let (left, right) = (self.x(from), self.x(to));
+            // As `task` places them.
+            let (left, right) = match shape {
+                Shape::Due(..) => (left - 3., right + 11.),
+                Shape::Scheduled(..) => (left - MIN_BAR_WIDTH / 2., right + MIN_BAR_WIDTH / 2.),
+                _ => (left, right.max(left + MIN_BAR_WIDTH)),
+            };
+            ends = Some(ends.map_or((left, right), |(a, b)| (a.min(left), b.max(right))));
+        }
+        let (left, right) = ends.unwrap_or((chip, chip));
+        Some((point(left, y), point(right, y)))
+    }
+}
+
+/// Curves from the right end of each Task to the left end of the one that depends on it, over the
+/// whole content, also to and from lines that are out of view.
+fn arrows(canvas: &Canvas, selected: &str, color: Hsla) -> impl IntoElement + use<> {
+    let arrows = canvas.timeline.arrows(selected, canvas.tasks).into_iter();
+    let arrows: Vec<_> = arrows
+        .filter_map(|(from, to)| Some((canvas.ends(from)?.1, canvas.ends(to)?.0)))
+        .collect();
+    gpui_kit::canvas(
+        |_, _, _| (),
+        move |bounds, _, window, _| {
+            let at = |x: f32, y: f32| bounds.origin + point(px(x), px(y));
+            for (from, to) in arrows {
+                let mut curve = PathBuilder::stroke(px(1.5));
+                curve.move_to(at(from.x, from.y));
+                curve.cubic_bezier_to(
+                    at(to.x - 5., to.y),
+                    at(from.x + ARROW_BEND, from.y),
+                    at(to.x - ARROW_BEND, to.y),
+                );
+                let mut head = PathBuilder::fill();
+                head.move_to(at(to.x, to.y));
+                head.line_to(at(to.x - 7., to.y - 4.));
+                head.line_to(at(to.x - 7., to.y + 4.));
+                head.close();
+                for path in [curve, head] {
+                    if let Ok(path) = path.build() {
+                        window.paint_path(path, color);
+                    }
+                }
+            }
+        },
+    )
+    .absolute()
+    .size_full()
 }
 
 /// `selected` is the Task that the detail panel shows.
@@ -196,6 +260,7 @@ pub fn view(
                 .w(px(2.))
                 .bg(theme.red.opacity(0.6)),
         )
+        .children(selected.map(|uuid| arrows(&canvas, uuid, theme.foreground.opacity(0.7))))
         .child(header);
     let area = div()
         .relative()
@@ -278,7 +343,7 @@ fn task(canvas: &Canvas, row: &Row, cx: &Context<Taskfactory>) -> Vec<AnyElement
     let theme = cx.theme();
     if row.shapes.is_empty() {
         let chip = part(0)
-            .left(px(canvas.scrolled.x + 24.))
+            .left(px(canvas.scrolled.x + CHIP_LEFT))
             .top(px(3.))
             .max_w(px(320.))
             .px_2()
