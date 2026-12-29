@@ -74,9 +74,9 @@ impl Taskfactory {
     /// The UUID of the Task whose detail the user sees, if any: in the dialog over the
     /// Timeline's, or else in the detail panel, which the Timeline's dialog covers.
     pub fn shown(&self, cx: &App) -> Option<String> {
-        let task = match &self.zoom.detail {
+        let task = match &self.expanded.detail {
             Some(dialog) => dialog.task.as_ref(),
-            None if self.zoom.open => None,
+            None if self.expanded.open => None,
             None => self.detailed(cx),
         };
         Some(task?.summary.uuid.clone())

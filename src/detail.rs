@@ -20,7 +20,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use taskfactory::annotation::{file_path, markdown};
 use taskfactory::language::tr;
-use taskfactory::refresh::{Annotation, Config, Dependency, Summary, Task};
+use taskfactory::refresh::{Annotation, Config, Dependency, Error, Summary, Task};
 
 const MIN_WIDTH: f32 = 280.;
 const MAX_WIDTH: f32 = 800.;
@@ -239,6 +239,23 @@ fn attributes(task: &Task, now: DateTime<Local>, cx: &App) -> impl IntoElement {
             let name = div().text_color(cx.theme().muted_foreground).child(name);
             Some(DescriptionItem::new(name.into_any_element()).value(value?))
         }))
+}
+
+/// Why a Task could not be read, in the place of `content`.
+pub fn failed(
+    error: &Error,
+    previous: Option<&str>,
+    cx: &Context<Taskfactory>,
+) -> impl IntoElement + use<> {
+    let (problem, remedy) = error.explained();
+    v_flex()
+        .gap_4()
+        .px_3()
+        .pt_3()
+        .text_sm()
+        .children(previous.map(|previous| back(previous, cx)))
+        .child(div().text_color(cx.theme().red).child(problem))
+        .child(remedy)
 }
 
 /// The way back to the Task titled `previous`.

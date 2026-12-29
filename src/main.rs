@@ -4,6 +4,7 @@
 mod attachment;
 mod bell;
 mod detail;
+mod expand;
 mod graphs;
 mod notice;
 mod seen;
@@ -12,7 +13,6 @@ mod sidebar;
 mod theme;
 mod timeline_view;
 mod viewer;
-mod zoom;
 
 use std::collections::HashSet;
 use std::mem;
@@ -41,7 +41,7 @@ use taskfactory::preview;
 use taskfactory::refresh::{self, Config, PAGE_SIZE, State};
 use taskfactory::setup::{self, Platform, Setup};
 use taskfactory::stats::Period;
-use taskfactory::timeline::{Scale, Timeline};
+use taskfactory::timeline::Scale;
 use taskfactory::trail::Trail;
 use taskfactory::update::{self, Version};
 
@@ -228,7 +228,7 @@ struct Taskfactory {
     trail: Trail,
     timeline_scroll: timeline_view::Scroll,
     /// The Timeline in a dialog.
-    zoom: zoom::Zoom,
+    expanded: expand::Expanded,
     /// Whether the graphs show above the table.
     show_stats: bool,
     /// The span the statistics are counted in.
@@ -351,7 +351,7 @@ impl Taskfactory {
             },
             trail: Trail::default(),
             timeline_scroll: timeline_view::Scroll::default(),
-            zoom: zoom::Zoom::default(),
+            expanded: expand::Expanded::default(),
             show_stats: true,
             period: Period::Day,
             stats_view: graphs::View::Total,
@@ -584,7 +584,7 @@ impl Taskfactory {
     /// Scrolls the Timeline back to now.
     fn show_today(&mut self, cx: &mut Context<Self>) {
         self.timeline_scroll.show_now();
-        self.zoom.scroll.show_now();
+        self.expanded.scroll.show_now();
         cx.notify();
     }
 
@@ -704,6 +704,8 @@ impl Taskfactory {
             .update(cx, |search, cx| search.set_value("", window, cx));
         self.trail = Trail::default();
         self.timeline_scroll.show_now();
+        // Its lines are other ones.
+        self.timeline_scroll.handle.set_offset(Point::default());
         // The same UUID can be on both machines.
         self.table.update(cx, |table, cx| table.clear_selection(cx));
         // With no rows left, this also drops the page's load and error.
@@ -892,6 +894,8 @@ impl Taskfactory {
 
     /// Opens what a clicked system alert is about.
     fn open_alerted(&mut self, target: Target, window: &mut Window, cx: &mut Context<Self>) {
+        // What the alert is about shows behind them.
+        self.close_dialogs(window, cx);
         match target {
             Target::Task(uuid) => self.open_change(&uuid, window, cx),
             Target::Several => {
@@ -950,7 +954,7 @@ impl Taskfactory {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.zoom.detail.is_some() {
+        if self.expanded.detail.is_some() {
             self.follow_in_dialog(from, title, to, cx);
         } else {
             self.trail.follow(from, title, to);
@@ -970,7 +974,7 @@ impl Taskfactory {
 
     /// Opens the `previous` Task, if there is one.
     fn back(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.zoom.detail.is_some() {
+        if self.expanded.detail.is_some() {
             self.back_in_dialog(cx);
         } else if !window.has_active_dialog(cx)
             && self.previous(cx).is_some()
@@ -1214,19 +1218,8 @@ impl Render for Taskfactory {
         let completed = summaries.iter().filter(|t| t.completed()).count();
         // Takes the table's place.
         let timeline = (self.layout.timeline && !empty).then(|| {
-            let timeline = Timeline::new(&self.rows, &self.state.tasks, Local::now());
             let shown = detailed.map(|task| task.summary.uuid.as_str());
-            timeline_view::view(
-                timeline,
-                self.layout.scale,
-                &self.state.tasks,
-                shown,
-                &self.unseen,
-                &self.timeline_scroll,
-                true,
-                window,
-                cx,
-            )
+            timeline_view::view(self, shown, &self.timeline_scroll, true, window, cx)
         });
         // Takes the table's place, saying why it is empty.
         let placeholder =

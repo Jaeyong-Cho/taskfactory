@@ -39,6 +39,19 @@ impl Scale {
     }
 }
 
+/// How far from now the axis reaches either way, five years. A time beyond, such as
+/// `due:someday` in the year 9999, is drawn at that end: the axis would otherwise span millions of
+/// days, too many to scroll through or to place in `f32`.
+const REACH: TimeDelta = TimeDelta::days(1826);
+
+/// What the horizontal offset of a view counts from and in.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Axis {
+    /// The day it starts on.
+    pub first: NaiveDate,
+    pub scale: Scale,
+}
+
 /// A column of the time axis.
 #[derive(Debug, PartialEq)]
 pub struct Tick {
@@ -218,28 +231,26 @@ impl Timeline {
 }
 
 /// How far to scroll an axis so that the time `anchor` wide units from the left edge stays there,
-/// after it was scrolled `scrolled` wide units. `was` and `is` are the first day and the scale of the
-/// axis then and now.
-pub fn keep_in_view(
-    scrolled: f32,
-    was: (NaiveDate, Scale),
-    is: (NaiveDate, Scale),
-    anchor: f32,
-) -> f32 {
-    let days = (scrolled + anchor) / was.1.day_width() + (was.0 - is.0).num_days() as f32;
-    (days * is.1.day_width() - anchor).max(0.)
+/// after it was scrolled `scrolled` wide units. `was` and `is` are the axis then and now.
+pub fn keep_in_view(scrolled: f32, was: Axis, is: Axis, anchor: f32) -> f32 {
+    let days =
+        (scrolled + anchor) / was.scale.day_width() + (was.first - is.first).num_days() as f32;
+    (days * is.scale.day_width() - anchor).max(0.)
 }
 
 fn row(uuid: &str, task: &Snapshot, now: DateTime<Local>) -> Row {
     let completed = task.status == Status::Completed;
+    let within = |at: Option<DateTime<Local>>| at.map(|at| at.clamp(now - REACH, now + REACH));
+    let (scheduled, due) = (within(task.scheduled), within(task.due));
     let mut shapes = Vec::new();
     if completed {
-        shapes.extend((task.entry.zip(task.end)).map(|(from, to)| Shape::Done(from, to)));
-    } else if let Some(start) = task.start {
+        let done = within(task.entry).zip(within(task.end));
+        shapes.extend(done.map(|(from, to)| Shape::Done(from, to)));
+    } else if let Some(start) = within(task.start) {
         shapes.push(Shape::Progress(start, now));
-        shapes.extend((task.due.filter(|due| *due > now)).map(|due| Shape::Plan(now, due)));
+        shapes.extend((due.filter(|due| *due > now)).map(|due| Shape::Plan(now, due)));
     } else {
-        match (task.scheduled, task.due) {
+        match (scheduled, due) {
             (Some(scheduled), Some(due)) => {
                 shapes.push(Shape::Plan(scheduled.min(due), scheduled.max(due)));
             }
@@ -247,11 +258,11 @@ fn row(uuid: &str, task: &Snapshot, now: DateTime<Local>) -> Row {
             _ => {}
         }
     }
-    shapes.extend(task.due.map(Shape::Due));
+    shapes.extend(due.map(Shape::Due));
     Row {
         uuid: uuid.to_owned(),
         shapes,
-        overdue: !completed && task.due.is_some_and(|due| due < now),
+        overdue: !completed && due.is_some_and(|due| due < now),
     }
 }
 

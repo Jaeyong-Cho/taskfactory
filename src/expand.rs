@@ -1,17 +1,15 @@
 //! The Timeline grown into a dialog that nearly fills the window, and the Task shown over it.
 
-use chrono::Local;
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::*;
 use taskfactory::refresh;
-use taskfactory::timeline::Timeline;
 use taskfactory::trail::Trail;
 
 use crate::{Taskfactory, detail, timeline_view};
 
 /// The state of the two dialogs.
 #[derive(Default)]
-pub struct Zoom {
+pub struct Expanded {
     /// Whether the Timeline's dialog is open.
     pub open: bool,
     /// Its own, the Timeline behind keeping its handle.
@@ -27,6 +25,8 @@ pub struct Detail {
     uuid: String,
     /// The one before stays until the Task of `uuid` arrives.
     pub task: Option<refresh::Task>,
+    /// Why the Task of `uuid` could not be read.
+    error: Option<refresh::Error>,
     /// Apart from that of the detail panel.
     trail: Trail,
     /// Of the Task on its way. Replacing it cancels the older load.
@@ -36,14 +36,14 @@ pub struct Detail {
 impl Taskfactory {
     /// Grows the Timeline into a dialog, at the time it is scrolled to.
     pub fn expand_timeline(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.zoom.selected = self.shown(cx);
-        self.zoom.scroll.follow(&self.timeline_scroll);
-        self.zoom.open = true;
+        self.expanded.selected = self.shown(cx);
+        self.expanded.scroll.follow(&self.timeline_scroll);
+        self.expanded.open = true;
         let this = cx.weak_entity();
         window.open_dialog(cx, move |dialog, window, cx| {
             let viewport = window.viewport_size();
             // Fails only once the window is gone.
-            let view = this.update(cx, |this, cx| this.zoomed_timeline(window, cx));
+            let view = this.update(cx, |this, cx| this.expanded_timeline(window, cx));
             let closed = this.clone();
             dialog
                 .w(viewport.width - px(64.))
@@ -51,11 +51,7 @@ impl Taskfactory {
                 .title("Timeline")
                 .on_close(move |_, _, cx| {
                     // Fails only once the window is gone.
-                    let _ = closed.update(cx, |this, cx| {
-                        this.zoom.open = false;
-                        this.timeline_scroll.follow(&this.zoom.scroll);
-                        cx.notify();
-                    });
+                    let _ = closed.update(cx, Self::timeline_dialog_closed);
                 })
                 .children(view.ok().map(|view| {
                     div()
@@ -67,26 +63,34 @@ impl Taskfactory {
         });
     }
 
-    fn zoomed_timeline(&mut self, window: &Window, cx: &mut Context<Self>) -> Div {
-        let timeline = Timeline::new(&self.rows, &self.state.tasks, Local::now());
-        timeline_view::view(
-            timeline,
-            self.layout.scale,
-            &self.state.tasks,
-            self.zoom.selected.as_deref(),
-            &self.unseen,
-            &self.zoom.scroll,
-            false,
-            window,
-            cx,
-        )
+    fn expanded_timeline(&self, window: &Window, cx: &Context<Self>) -> Div {
+        let selected = self.expanded.selected.as_deref();
+        timeline_view::view(self, selected, &self.expanded.scroll, false, window, cx)
+    }
+
+    /// Takes up the Timeline where its dialog leaves it.
+    fn timeline_dialog_closed(&mut self, cx: &mut Context<Self>) {
+        self.expanded.open = false;
+        self.timeline_scroll.follow(&self.expanded.scroll);
+        cx.notify();
+    }
+
+    /// Closes every dialog, to show what they cover.
+    pub fn close_dialogs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // `close_all_dialogs` does not call their `on_close`.
+        if self.expanded.open {
+            self.timeline_dialog_closed(cx);
+        }
+        self.expanded.detail = None;
+        window.close_all_dialogs(cx);
     }
 
     /// Shows the Task in a dialog over the Timeline's, without changing the filter.
     pub fn show_in_dialog(&mut self, uuid: String, window: &mut Window, cx: &mut Context<Self>) {
-        self.zoom.detail = Some(Detail {
+        self.expanded.detail = Some(Detail {
             uuid: uuid.clone(),
             task: None,
+            error: None,
             trail: Trail::default(),
             load: Task::ready(()),
         });
@@ -102,7 +106,7 @@ impl Taskfactory {
                 .on_close(move |_, _, cx| {
                     // Fails only once the window is gone.
                     let _ = closed.update(cx, |this, cx| {
-                        this.zoom.detail = None;
+                        this.expanded.detail = None;
                         cx.notify();
                     });
                 })
@@ -115,26 +119,28 @@ impl Taskfactory {
     }
 
     fn dialog_content(&self, cx: &Context<Self>) -> Option<AnyElement> {
-        let shown = self.zoom.detail.as_ref()?;
+        let shown = self.expanded.detail.as_ref()?;
+        let previous = |uuid| shown.trail.previous(uuid).map(|(_, title)| title);
+        if let Some(error) = &shown.error {
+            let failed = detail::failed(error, previous(&shown.uuid), cx);
+            return Some(failed.into_any_element());
+        }
         let task = shown.task.as_ref()?;
-        let previous = shown
-            .trail
-            .previous(&task.summary.uuid)
-            .map(|(_, title)| title);
+        let previous = previous(&task.summary.uuid);
         let content = detail::content(task, &self.state.summaries, previous, &self.config, cx);
         Some(content.into_any_element())
     }
 
     /// Opens a dependency in place of the Task in the dialog, remembering the way back.
     pub fn follow_in_dialog(&mut self, from: &str, title: &str, to: &str, cx: &mut Context<Self>) {
-        if let Some(shown) = &mut self.zoom.detail {
+        if let Some(shown) = &mut self.expanded.detail {
             shown.trail.follow(from, title, to);
             self.read_in_dialog(to.to_owned(), cx);
         }
     }
 
     pub fn back_in_dialog(&mut self, cx: &mut Context<Self>) {
-        let Some(shown) = &mut self.zoom.detail else {
+        let Some(shown) = &mut self.expanded.detail else {
             return;
         };
         if shown.trail.previous(&shown.uuid).is_some()
@@ -146,31 +152,28 @@ impl Taskfactory {
 
     /// Reads anew what the dialog shows, as after a refresh.
     pub fn reread_in_dialog(&mut self, cx: &mut Context<Self>) {
-        if let Some(shown) = &self.zoom.detail {
+        if let Some(shown) = &self.expanded.detail {
             self.read_in_dialog(shown.uuid.clone(), cx);
         }
     }
 
     fn read_in_dialog(&mut self, uuid: String, cx: &mut Context<Self>) {
         let (config, blocking) = (self.config.clone(), self.state.blocking.clone());
-        let Some(shown) = &mut self.zoom.detail else {
+        let Some(shown) = &mut self.expanded.detail else {
             return;
         };
         shown.uuid = uuid.clone();
-        self.zoom.selected = Some(uuid.clone());
+        self.expanded.selected = Some(uuid.clone());
         let work = cx.background_spawn(async move { refresh::page(&config, &[uuid], &blocking) });
         shown.load = cx.spawn(async move |this, cx| {
             let page = work.await;
             // Fails only once the window is gone.
             let _ = this.update(cx, |this, cx| {
-                match (page, &mut this.zoom.detail) {
-                    (Ok(mut tasks), Some(shown)) => {
-                        if let Some(task) = tasks.pop() {
-                            shown.task = Some(task);
-                        }
+                if let Some(shown) = &mut this.expanded.detail {
+                    match page {
+                        Ok(mut tasks) => (shown.task, shown.error) = (tasks.pop(), None),
+                        Err(error) => (shown.task, shown.error) = (None, Some(error)),
                     }
-                    (Err(error), _) => this.page_error = Some(error),
-                    (Ok(_), None) => {}
                 }
                 cx.notify();
             });
@@ -191,6 +194,7 @@ mod tests {
     use gpui_kit::{
         AppContext as _, Entity, Modifiers, TestAppContext, VisualTestContext, point, px, size,
     };
+    use taskfactory::change::Target;
     use taskfactory::layout::Layout;
     use taskfactory::refresh::Config;
 
@@ -204,7 +208,10 @@ mod tests {
         fs::create_dir(dir.join("data")).unwrap();
         let script = dir.join("task");
         let pin = format!("TASKRC='{root}/taskrc' TASKDATA='{root}/data'");
-        fs::write(&script, format!("#!/bin/sh\n{pin} exec task \"$@\"\n")).unwrap();
+        // The reads fail while there is a file `broken`.
+        let broken = format!("[ -e '{root}/broken' ] && exit 1");
+        let script_text = format!("#!/bin/sh\n{broken}\n{pin} exec task \"$@\"\n");
+        fs::write(&script, script_text).unwrap();
         fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
         Config {
             file: dir.join("config.toml"),
@@ -224,7 +231,7 @@ mod tests {
 
     fn shown(view: &Entity<Taskfactory>, cx: &VisualTestContext) -> Option<String> {
         view.read_with(cx, |this, _| {
-            let task = this.zoom.detail.as_ref()?.task.as_ref()?;
+            let task = this.expanded.detail.as_ref()?.task.as_ref()?;
             Some(task.summary.uuid.clone())
         })
     }
@@ -303,10 +310,10 @@ mod tests {
             settle(cx);
         };
         // The dialog opens where the Timeline is scrolled to, and leaves it where the dialog was.
-        let scroll_to = |cx: &mut VisualTestContext, zoomed: bool, x: f32| {
+        let scroll_to = |cx: &mut VisualTestContext, expanded: bool, x: f32| {
             view.update(cx, |this, cx| {
-                let scroll = if zoomed {
-                    &this.zoom.scroll
+                let scroll = if expanded {
+                    &this.expanded.scroll
                 } else {
                     &this.timeline_scroll
                 };
@@ -315,10 +322,10 @@ mod tests {
             });
             settle(cx);
         };
-        let scrolled = |cx: &VisualTestContext, zoomed: bool| {
+        let scrolled = |cx: &VisualTestContext, expanded: bool| {
             view.read_with(cx, |this, _| {
-                let scroll = if zoomed {
-                    &this.zoom.scroll
+                let scroll = if expanded {
+                    &this.expanded.scroll
                 } else {
                     &this.timeline_scroll
                 };
@@ -411,5 +418,107 @@ mod tests {
         cx.update(|window, cx| view.update(cx, |this, cx| this.show_task(&uuid, window, cx)));
         settle(cx);
         assert_eq!(unseen(cx), 0);
+    }
+
+    #[gpui_kit::test]
+    fn a_clicked_alert_is_not_opened_behind_the_dialogs(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let config = source(dir.path());
+        add(&config, &["alerted"]);
+        let (view, cx) = timeline_window(config, cx);
+        let uuid = view.read_with(cx, |this, _| {
+            this.state.tasks.keys().next().unwrap().clone()
+        });
+        let open_dialogs = |cx: &mut VisualTestContext| {
+            cx.update(|window, cx| view.update(cx, |this, cx| this.expand_timeline(window, cx)));
+            settle(cx);
+            cx.update(|window, cx| view.update(cx, |this, cx| this.show_task(&uuid, window, cx)));
+            settle(cx);
+        };
+        let alerted = |cx: &mut VisualTestContext, target: Target| {
+            cx.update(|window, cx| {
+                view.update(cx, |this, cx| this.open_alerted(target, window, cx))
+            });
+            settle(cx);
+            assert!(!dialog_open(cx));
+            view.read_with(cx, |this, _| {
+                assert!(!this.expanded.open);
+                assert!(this.expanded.detail.is_none());
+            });
+        };
+
+        open_dialogs(cx);
+        alerted(cx, Target::Task(uuid.clone()));
+        view.read_with(cx, |this, cx| {
+            assert_eq!(this.detailed(cx).unwrap().summary.uuid, uuid);
+        });
+
+        open_dialogs(cx);
+        alerted(cx, Target::Several);
+        view.read_with(cx, |this, _| assert!(this.bell_open));
+    }
+
+    #[gpui_kit::test]
+    fn today_keeps_the_rows_in_view(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let config = source(dir.path());
+        for i in 0..40 {
+            add(&config, &[&format!("task {i}")]);
+        }
+        let (view, cx) = timeline_window(config, cx);
+        let offset = |cx: &VisualTestContext| {
+            view.read_with(cx, |this, _| this.timeline_scroll.handle.offset())
+        };
+        let at_now = offset(cx).x;
+        view.update(cx, |this, cx| {
+            let scrolled = point(at_now - px(100.), px(-56.));
+            this.timeline_scroll.handle.set_offset(scrolled);
+            cx.notify();
+        });
+        settle(cx);
+        view.update(cx, |this, cx| this.show_today(cx));
+        settle(cx);
+        assert_eq!(offset(cx), point(at_now, px(-56.)));
+    }
+
+    #[gpui_kit::test]
+    fn a_failed_read_shows_in_the_detail_dialog(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let config = source(dir.path());
+        add(&config, &["blocker"]);
+        add(&config, &["depends:1", "blocked"]);
+        let (view, cx) = timeline_window(config, cx);
+        let uuid = |title: &str| {
+            view.read_with(cx, |this, _| {
+                let mut tasks = this.state.tasks.iter();
+                let task = tasks.find(|(_, task)| task.title == title);
+                task.unwrap().0.clone()
+            })
+        };
+        let (blocker, blocked) = (uuid("blocker"), uuid("blocked"));
+        cx.update(|window, cx| view.update(cx, |this, cx| this.expand_timeline(window, cx)));
+        settle(cx);
+        cx.update(|window, cx| view.update(cx, |this, cx| this.show_task(&blocked, window, cx)));
+        settle(cx);
+
+        fs::write(dir.path().join("broken"), "").unwrap();
+        view.update(cx, |this, cx| {
+            this.follow_in_dialog(&blocked, "blocked", &blocker, cx)
+        });
+        settle(cx);
+        assert_eq!(shown(&view, cx), None);
+        view.read_with(cx, |this, _| {
+            assert!(this.expanded.detail.as_ref().unwrap().error.is_some());
+            assert!(this.page_error.is_none());
+        });
+
+        // The way back stays.
+        fs::remove_file(dir.path().join("broken")).unwrap();
+        view.update(cx, |this, cx| this.back_in_dialog(cx));
+        settle(cx);
+        assert_eq!(shown(&view, cx), Some(blocked.clone()));
+        view.read_with(cx, |this, _| {
+            assert!(this.expanded.detail.as_ref().unwrap().error.is_none());
+        });
     }
 }

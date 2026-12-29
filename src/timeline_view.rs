@@ -3,7 +3,7 @@
 use std::cell::Cell;
 use std::rc::Rc;
 
-use chrono::{DateTime, Local, NaiveDate};
+use chrono::{DateTime, Local};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
     ActiveTheme as _, Icon, Selectable as _, Sizable as _,
@@ -13,10 +13,10 @@ use gpui_kit::component::{
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use taskfactory::change::{self, Snapshot, Tasks, UnseenTask};
+use taskfactory::change::{self, Snapshot, Tasks};
 use taskfactory::language::tr;
 use taskfactory::refresh::Status;
-use taskfactory::timeline::{Line, Row, Scale, Shape, Tick, Timeline, keep_in_view};
+use taskfactory::timeline::{Axis, Line, Row, Scale, Shape, Tick, Timeline, keep_in_view};
 
 use crate::{Taskfactory, detail, theme};
 
@@ -35,13 +35,12 @@ const ARROW_BEND: f32 = 20.;
 #[derive(Default)]
 pub struct Scroll {
     pub(crate) handle: ScrollHandle,
-    /// The first day and the scale of the axis that the offset was set for. `None` to scroll to
-    /// now.
-    axis: Cell<Option<(NaiveDate, Scale)>>,
+    /// The axis that the offset was set for. `None` to scroll to now.
+    axis: Cell<Option<Axis>>,
 }
 
 impl Scroll {
-    /// Has the Timeline show now when it is next drawn.
+    /// Has the Timeline show now when it is next drawn, on the same lines.
     pub fn show_now(&self) {
         self.axis.set(None);
     }
@@ -56,11 +55,14 @@ impl Scroll {
     /// completed Tasks show, or has another scale.
     fn place(&self, timeline: &Timeline, scale: Scale, now: DateTime<Local>) {
         let offset = self.handle.offset();
-        let is = (timeline.first, scale);
+        let is = Axis {
+            first: timeline.first,
+            scale,
+        };
         let offset = match self.axis.replace(Some(is)) {
             None => {
                 let x = timeline.days_to(now) * scale.day_width() - NOW_FROM_LEFT;
-                point(px(-x.max(0.)), px(0.))
+                point(px(-x.max(0.)), offset.y)
             }
             Some(was) => {
                 // What is as far from the left edge as now is at first stays there.
@@ -86,6 +88,18 @@ impl Canvas<'_> {
         self.timeline.days_to(at) * self.day_width
     }
 
+    /// The left and right edge of what is drawn of a shape.
+    fn sides(&self, shape: Shape) -> (f32, f32) {
+        let (from, to) = shape.span();
+        let (left, right) = (self.x(from), self.x(to));
+        match shape {
+            // The pole of the flag stands on the deadline.
+            Shape::Due(..) => (left - 3., right + 11.),
+            Shape::Scheduled(..) => (left - MIN_BAR_WIDTH / 2., right + MIN_BAR_WIDTH / 2.),
+            _ => (left, right.max(left + MIN_BAR_WIDTH)),
+        }
+    }
+
     /// Where an arrow enters and where it leaves what the line draws.
     fn ends(&self, line: usize) -> Option<(Point<f32>, Point<f32>)> {
         let Line::Task(row) = &self.timeline.lines[line] else {
@@ -95,15 +109,8 @@ impl Canvas<'_> {
         // The width of a chip is not known here, so arrows meet its left edge both ways.
         let chip = self.scrolled.x + CHIP_LEFT;
         let mut ends = None::<(f32, f32)>;
-        for shape in &row.shapes {
-            let (from, to) = shape.span();
-            let (left, right) = (self.x(from), self.x(to));
-            // As `task` places them.
-            let (left, right) = match shape {
-                Shape::Due(..) => (left - 3., right + 11.),
-                Shape::Scheduled(..) => (left - MIN_BAR_WIDTH / 2., right + MIN_BAR_WIDTH / 2.),
-                _ => (left, right.max(left + MIN_BAR_WIDTH)),
-            };
+        for &shape in &row.shapes {
+            let (left, right) = self.sides(shape);
             ends = Some(ends.map_or((left, right), |(a, b)| (a.min(left), b.max(right))));
         }
         let (left, right) = ends.unwrap_or((chip, chip));
@@ -147,21 +154,21 @@ fn arrows(canvas: &Canvas, selected: &str, color: Hsla) -> impl IntoElement + us
     .size_full()
 }
 
-/// `selected` is the Task whose dependencies are drawn. The rows of the `unseen` Tasks get a red
-/// dot. With `expand`, there is a button that grows the Timeline into a dialog.
-#[allow(clippy::too_many_arguments)]
+/// The Timeline of the rows, scrolled as `scroll` says. `selected` is the Task whose dependencies
+/// are drawn. The rows of the Tasks with an Unseen Change get a red dot. With `expand`, there is a
+/// button that grows the Timeline into a dialog.
 pub fn view(
-    mut timeline: Timeline,
-    scale: Scale,
-    tasks: &Tasks,
+    app: &Taskfactory,
     selected: Option<&str>,
-    unseen: &[UnseenTask],
     scroll: &Scroll,
     expand: bool,
     window: &Window,
     cx: &Context<Taskfactory>,
 ) -> Div {
     let now = Local::now();
+    let (scale, tasks) = (app.layout.scale, &app.state.tasks);
+    let unseen = &app.unseen;
+    let mut timeline = Timeline::new(&app.rows, tasks, now);
     let day_width = scale.day_width();
     let viewport = window.viewport_size();
     let room = |width: f32| (width / day_width).ceil() as u32;
@@ -349,10 +356,10 @@ fn task(canvas: &Canvas, row: &Row, cx: &Context<Taskfactory>) -> Vec<AnyElement
         return Vec::new();
     };
     let title = SharedString::from(task.title.clone());
-    let told = Rc::new(told(task));
+    let lines = Rc::new(tooltip_lines(task));
     // What can be clicked, which `draw` places and fills.
     let part = |index: usize| {
-        let (uuid, told) = (row.uuid.clone(), told.clone());
+        let (uuid, lines) = (row.uuid.clone(), lines.clone());
         div()
             .id(SharedString::from(format!("{}-{index}", row.uuid)))
             .role(Role::Button)
@@ -360,8 +367,9 @@ fn task(canvas: &Canvas, row: &Row, cx: &Context<Taskfactory>) -> Vec<AnyElement
             .absolute()
             .cursor_pointer()
             .tooltip(move |window, cx| {
-                let told = told.clone();
-                Tooltip::element(move |_, _| div().children(told.iter().cloned())).build(window, cx)
+                let lines = lines.clone();
+                Tooltip::element(move |_, _| div().children(lines.iter().cloned()))
+                    .build(window, cx)
             })
             .on_click(cx.listener(move |this, _, window, cx| this.show_task(&uuid, window, cx)))
     };
@@ -382,16 +390,12 @@ fn task(canvas: &Canvas, row: &Row, cx: &Context<Taskfactory>) -> Vec<AnyElement
     }
     let color = |usual: Hsla| if row.overdue { theme.red } else { usual };
     let draw = |(index, shape): (usize, &Shape)| {
-        let (from, to) = shape.span();
-        let (x, width) = (
-            canvas.x(from),
-            (canvas.x(to) - canvas.x(from)).max(MIN_BAR_WIDTH),
-        );
+        let (left, right) = canvas.sides(*shape);
         let bar = |fill: Hsla| {
             part(index)
-                .left(px(x))
+                .left(px(left))
                 .top(px(7.))
-                .w(px(width))
+                .w(px(right - left))
                 .h(px(14.))
                 .rounded(px(3.))
                 .bg(fill)
@@ -401,19 +405,18 @@ fn task(canvas: &Canvas, row: &Row, cx: &Context<Taskfactory>) -> Vec<AnyElement
             Shape::Progress(..) => bar(color(rgb(theme::ACTIVE).into())),
             Shape::Plan(..) => bar(color(theme.blue).opacity(0.3)),
             Shape::Scheduled(..) => part(index)
-                .left(px(x - MIN_BAR_WIDTH / 2.))
+                .left(px(left))
                 .top(px(9.))
                 .size(px(MIN_BAR_WIDTH))
                 .rounded_full()
                 .bg(color(theme.blue)),
-            // The pole of the flag stands on the deadline.
             Shape::Due(..) => {
                 let usual = match task.end {
                     Some(_) => theme.muted_foreground,
                     None => theme.yellow,
                 };
                 part(index)
-                    .left(px(x - 3.))
+                    .left(px(left))
                     .top(px(5.))
                     // Stands out on a bar of the same color.
                     .bg(theme.background)
@@ -427,7 +430,7 @@ fn task(canvas: &Canvas, row: &Row, cx: &Context<Taskfactory>) -> Vec<AnyElement
 }
 
 /// The title of the Task and each of its dates, a line each.
-fn told(task: &Snapshot) -> Vec<SharedString> {
+fn tooltip_lines(task: &Snapshot) -> Vec<SharedString> {
     let completed = task.status == Status::Completed;
     let dates = [
         (tr("Created", "생성"), task.entry),

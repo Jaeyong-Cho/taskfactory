@@ -1,11 +1,11 @@
 //! Which bars, marks, groups and order the Timeline makes of the Tasks at a given time.
 
-use chrono::{DateTime, Days, Local, NaiveDate, TimeZone as _};
+use chrono::{DateTime, Days, Local, NaiveDate, TimeDelta, TimeZone as _};
 use serde_json::json;
 use taskfactory::change::{Snapshot, Tasks};
 use taskfactory::filter::Filter;
 use taskfactory::refresh::{Status, Summary};
-use taskfactory::timeline::{Line, Row, Scale, Shape, Timeline, keep_in_view};
+use taskfactory::timeline::{Axis, Line, Row, Scale, Shape, Timeline, keep_in_view};
 
 /// Noon on a day of January 2027.
 fn at(day: u32) -> DateTime<Local> {
@@ -334,23 +334,29 @@ fn an_axis_gets_room_to_scroll_around_every_time_on_it() {
 #[test]
 fn the_time_at_a_place_in_view_stays_there_when_the_axis_changes() {
     let date = |day| NaiveDate::from_ymd_opt(2027, 1, day).unwrap();
-    let day = (date(1), Scale::Day);
+    let axis = |first, scale| Axis { first, scale };
+    let day = axis(date(1), Scale::Day);
 
     // 10 days from the start are 240 wide units from the left edge.
     let scrolled = 10. * 48. - 240.;
     // Wider days: still 10 days after January 1.
     assert_eq!(
-        keep_in_view(scrolled, day, (date(1), Scale::Hour), 240.),
+        keep_in_view(scrolled, day, axis(date(1), Scale::Hour), 240.),
         10. * 2304. - 240.
     );
     // An axis that starts 2 days earlier.
     assert_eq!(
-        keep_in_view(scrolled, day, ((date(1) - Days::new(2)), Scale::Day), 240.),
+        keep_in_view(
+            scrolled,
+            day,
+            axis(date(1) - Days::new(2), Scale::Day),
+            240.
+        ),
         scrolled + 2. * 48.
     );
     // Nowhere to scroll before the start of the axis.
     assert_eq!(
-        keep_in_view(scrolled, day, (date(1), Scale::Month), 240.),
+        keep_in_view(scrolled, day, axis(date(1), Scale::Month), 240.),
         0.
     );
 }
@@ -378,4 +384,33 @@ fn arrows_join_the_selected_task_to_what_it_waits_for_and_what_waits_for_it() {
     assert_eq!(timeline.arrows("selected", &all), [(2, 3), (3, 4)]);
     assert_eq!(timeline.arrows("first", &all), [(1, 2)]);
     assert_eq!(timeline.arrows("hidden", &all), []);
+}
+
+#[test]
+fn a_date_far_from_now_stops_at_the_end_of_reach() {
+    let someday = Local.with_ymd_and_hms(9999, 12, 30, 0, 0, 0).unwrap();
+    let long_ago = Local.with_ymd_and_hms(1970, 1, 2, 0, 0, 0).unwrap();
+    let task = Snapshot {
+        scheduled: Some(long_ago),
+        due: Some(someday),
+        ..pending()
+    };
+    let timeline = timeline(&[("a", task)]);
+
+    // Five years each way, with the usual room around.
+    assert_eq!(timeline.days, 3 + 2 * 1826 + 30 + 1);
+    let reach = TimeDelta::days(1826);
+    let row = timeline.lines.iter().find_map(|line| match line {
+        Line::Task(row) => Some(row),
+        _ => None,
+    });
+    let row = row.unwrap();
+    assert_eq!(
+        row.shapes,
+        [
+            Shape::Plan(now() - reach, now() + reach),
+            Shape::Due(now() + reach)
+        ]
+    );
+    assert!(!row.overdue);
 }
