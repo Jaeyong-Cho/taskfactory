@@ -32,7 +32,9 @@ A click on an image or a link to a file in an annotation shows it in a panel ove
 
 ## Timeline
 
-The Timeline button at the top shows the tasks on a time axis in the table's place, and a second click brings the table back. The side panel's filters and the search apply to it as to the table, and it shows every task they leave, without pages. It opens with now in view, marked by a red line; scroll sideways for the past and the future, a day per column.
+The Timeline button at the top shows the tasks on a time axis in the table's place, and a second click brings the table back. The side panel's filters and the search apply to it as to the table, and it shows every task they leave, without pages. It opens with now in view, marked by a red line; scroll sideways for the past and the future.
+
+The buttons above it pick what a column is: **Hours**, **Days** (the default), **Weeks** (from Monday) or **Months**. The time in view stays in view, and **Today** brings now back. The next launch starts with the Timeline or the table as you left it, on the same scale.
 
 | Task | Shown as |
 | --- | --- |

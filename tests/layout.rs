@@ -1,10 +1,11 @@
-//! The file that keeps the panel widths, the window size and the choices of the settings menu from
-//! one run to the next.
+//! The file that keeps the panel widths, the window size, the view of the Tasks and the choices of
+//! the settings menu from one run to the next.
 
 use std::fs;
 
 use taskfactory::language::Language;
 use taskfactory::layout::{Layout, WindowSize};
+use taskfactory::timeline::Scale;
 
 #[test]
 fn saved_widths_load_again_from_a_directory_that_was_not_there() {
@@ -16,6 +17,8 @@ fn saved_widths_load_again_from_a_directory_that_was_not_there() {
         language: Some(Language::Korean),
         window: WindowSize::Maximized,
         alerts_off: true,
+        timeline: true,
+        scale: Scale::Month,
     };
 
     layout.save(&file).unwrap();
@@ -39,6 +42,8 @@ fn every_window_size_loads_again() {
             language: Some(Language::English),
             window,
             alerts_off: false,
+            timeline: false,
+            scale: Scale::Hour,
         };
 
         layout.save(&file).unwrap();
@@ -70,6 +75,8 @@ fn one_width_alone_from_a_file_without_a_window_size_is_kept() {
         language: None,
         window: WindowSize::Maximized,
         alerts_off: false,
+        timeline: false,
+        scale: Scale::Day,
     };
     assert_eq!(Layout::load(&file), layout);
 }

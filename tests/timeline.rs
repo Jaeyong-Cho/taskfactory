@@ -1,11 +1,11 @@
 //! Which bars, marks, groups and order the Timeline makes of the Tasks at a given time.
 
-use chrono::{DateTime, Local, NaiveDate, TimeZone as _};
+use chrono::{DateTime, Days, Local, NaiveDate, TimeZone as _};
 use serde_json::json;
 use taskfactory::change::{Snapshot, Tasks};
 use taskfactory::filter::Filter;
 use taskfactory::refresh::{Status, Summary};
-use taskfactory::timeline::{Line, Row, Shape, Timeline};
+use taskfactory::timeline::{Line, Row, Scale, Shape, Timeline, keep_in_view};
 
 /// Noon on a day of January 2027.
 fn at(day: u32) -> DateTime<Local> {
@@ -252,4 +252,105 @@ fn the_days_reach_around_now_and_every_shape() {
     assert_eq!(wide.first, NaiveDate::from_ymd_opt(2026, 12, 29).unwrap());
     assert_eq!(wide.days, 3 + 30 + 30 + 1);
     assert_eq!(wide.days_to(at(1)), 3.5);
+}
+
+/// An axis of these days of 2027 and later, with no line.
+fn axis(month: u32, day: u32, days: u32) -> Timeline {
+    Timeline {
+        first: NaiveDate::from_ymd_opt(2027, month, day).unwrap(),
+        days,
+        lines: Vec::new(),
+    }
+}
+
+/// The labels of the columns in view, with the day each begins on.
+fn labels(timeline: &Timeline, scale: Scale, from: f32, to: f32) -> Vec<(String, f32)> {
+    let ticks = timeline.ticks(scale, from, to).into_iter();
+    ticks.map(|tick| (tick.label, tick.from)).collect()
+}
+
+fn named(columns: &[(&str, f32)]) -> Vec<(String, f32)> {
+    let columns = columns.iter();
+    columns
+        .map(|(label, at)| (label.to_string(), *at))
+        .collect()
+}
+
+#[test]
+fn each_scale_heads_the_columns_in_view_with_its_own_unit() {
+    // 2027-01-01 is a Friday.
+    let timeline = axis(1, 1, 90);
+
+    assert_eq!(
+        labels(&timeline, Scale::Hour, 0.99, 1.05),
+        named(&[
+            ("01/01 23:00", 23. / 24.),
+            ("01/02 00:00", 1.),
+            ("01/02 01:00", 25. / 24.)
+        ]),
+    );
+    assert_eq!(
+        labels(&timeline, Scale::Day, 1.5, 3.),
+        named(&[("01/02", 1.), ("01/03", 2.)]),
+    );
+    // Weeks begin on Monday, also one that began before the axis.
+    assert_eq!(
+        labels(&timeline, Scale::Week, 0., 5.),
+        named(&[("12/28", -4.), ("01/04", 3.)]),
+    );
+    assert_eq!(
+        labels(&timeline, Scale::Month, 40., 70.),
+        named(&[("2027/02", 31.), ("2027/03", 59.)]),
+    );
+    // None past the end of the axis.
+    assert_eq!(
+        labels(&timeline, Scale::Day, 89., 200.),
+        named(&[("03/31", 89.)])
+    );
+}
+
+#[test]
+fn an_axis_gets_room_to_scroll_around_every_time_on_it() {
+    // A Task scheduled on January 1, seen on January 15: 3 days before it, 30 days after now.
+    let task = Snapshot {
+        scheduled: Some(at(1)),
+        ..pending()
+    };
+    let mut timeline = timeline(&[("a", task)]);
+
+    timeline.make_room(80, 500);
+
+    assert_eq!(
+        timeline.first,
+        NaiveDate::from_ymd_opt(2026, 10, 13).unwrap()
+    );
+    assert_eq!(timeline.days, 80 + 15 + 500);
+    // What it has already is enough.
+    let (first, days) = (timeline.first, timeline.days);
+    timeline.make_room(2, 20);
+    assert_eq!((timeline.first, timeline.days), (first, days));
+}
+
+#[test]
+fn the_time_at_a_place_in_view_stays_there_when_the_axis_changes() {
+    let date = |day| NaiveDate::from_ymd_opt(2027, 1, day).unwrap();
+    let day = (date(1), Scale::Day);
+
+    // 10 days from the start are 240 wide units from the left edge.
+    let scrolled = 10. * 48. - 240.;
+    // Wider days: still 10 days after January 1.
+    assert_eq!(
+        keep_in_view(scrolled, day, (date(1), Scale::Hour), 240.),
+        10. * 2304. - 240.
+    );
+    // An axis that starts 2 days earlier.
+    assert_eq!(
+        keep_in_view(scrolled, day, ((date(1) - Days::new(2)), Scale::Day), 240.),
+        scrolled + 2. * 48.
+    );
+    // Nowhere to scroll before the start of the axis.
+    assert_eq!(
+        keep_in_view(scrolled, day, (date(1), Scale::Month), 240.),
+        0.
+    );
 }

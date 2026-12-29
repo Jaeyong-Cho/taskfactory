@@ -3,7 +3,10 @@
 
 use std::collections::{BTreeMap, HashSet};
 
-use chrono::{DateTime, Days, Local, NaiveDate, NaiveTime};
+use chrono::{
+    DateTime, Datelike as _, Days, Local, Months, NaiveDate, NaiveDateTime, NaiveTime, TimeDelta,
+};
+use serde::{Deserialize, Serialize};
 
 use crate::change::{Snapshot, Tasks};
 use crate::refresh::Status;
@@ -12,6 +15,39 @@ use crate::refresh::Status;
 /// scroll ahead.
 const DAYS_BEFORE: u64 = 3;
 const DAYS_AFTER: u64 = 30;
+
+/// The unit of the columns of the time axis.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Scale {
+    Hour,
+    #[default]
+    Day,
+    Week,
+    Month,
+}
+
+impl Scale {
+    /// How wide a day is drawn.
+    pub fn day_width(self) -> f32 {
+        match self {
+            Self::Hour => 24. * 96.,
+            Self::Day => 48.,
+            Self::Week => 12.,
+            Self::Month => 3.,
+        }
+    }
+}
+
+/// A column of the time axis.
+#[derive(Debug, PartialEq)]
+pub struct Tick {
+    /// How many days after the start of the axis it begins, negative when before it.
+    pub from: f32,
+    /// How many days it spans.
+    pub days: f32,
+    pub label: String,
+}
 
 /// What a row draws on the time axis.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -109,11 +145,67 @@ impl Timeline {
         }
     }
 
+    /// Extends the axis so that it has at least `before` days ahead of the earliest time and
+    /// `after` days past the latest one, so that any of them can be scrolled to a given place.
+    pub fn make_room(&mut self, before: u32, after: u32) {
+        let before = before.saturating_sub(DAYS_BEFORE as u32);
+        self.first = self.first - Days::new(before.into());
+        self.days += before + after.saturating_sub(DAYS_AFTER as u32);
+    }
+
     /// How many days of local time lie between the start of the axis and `at`.
     pub fn days_to(&self, at: DateTime<Local>) -> f32 {
-        let from_first = at.naive_local() - self.first.and_time(NaiveTime::MIN);
+        self.days_to_wall(at.naive_local())
+    }
+
+    fn days_to_wall(&self, at: NaiveDateTime) -> f32 {
+        let from_first = at - self.first.and_time(NaiveTime::MIN);
         from_first.num_seconds() as f32 / 86_400.
     }
+
+    /// The columns of `scale` that show between `from` and `to` days after the start of the axis.
+    pub fn ticks(&self, scale: Scale, from: f32, to: f32) -> Vec<Tick> {
+        let (from, to) = (from.max(0.), to.min(self.days as f32));
+        let date = self.first + Days::new(from as u64);
+        let midnight = date.and_time(NaiveTime::MIN);
+        // Where the column that holds `from` begins.
+        let mut start = match scale {
+            Scale::Hour => midnight + TimeDelta::hours((from.fract() * 24.) as i64),
+            Scale::Day => midnight,
+            Scale::Week => midnight - Days::new(date.weekday().num_days_from_monday().into()),
+            Scale::Month => midnight - Days::new(date.day0().into()),
+        };
+        let mut ticks = Vec::new();
+        while self.days_to_wall(start) < to {
+            let (next, format) = match scale {
+                Scale::Hour => (start + TimeDelta::hours(1), "%m/%d %H:00"),
+                Scale::Day => (start + Days::new(1), "%m/%d"),
+                Scale::Week => (start + Days::new(7), "%m/%d"),
+                Scale::Month => (start + Months::new(1), "%Y/%m"),
+            };
+            let from = self.days_to_wall(start);
+            ticks.push(Tick {
+                from,
+                days: self.days_to_wall(next) - from,
+                label: start.format(format).to_string(),
+            });
+            start = next;
+        }
+        ticks
+    }
+}
+
+/// How far to scroll an axis so that the time `anchor` wide units from the left edge stays there,
+/// after it was scrolled `scrolled` wide units. `was` and `is` are the first day and the scale of the
+/// axis then and now.
+pub fn keep_in_view(
+    scrolled: f32,
+    was: (NaiveDate, Scale),
+    is: (NaiveDate, Scale),
+    anchor: f32,
+) -> f32 {
+    let days = (scrolled + anchor) / was.1.day_width() + (was.0 - is.0).num_days() as f32;
+    (days * is.1.day_width() - anchor).max(0.)
 }
 
 fn row(uuid: &str, task: &Snapshot, now: DateTime<Local>) -> Row {

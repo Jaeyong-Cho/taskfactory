@@ -3,10 +3,11 @@
 use std::cell::Cell;
 use std::rc::Rc;
 
-use chrono::{DateTime, Days, Local, NaiveDate};
+use chrono::{DateTime, Local, NaiveDate};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
-    ActiveTheme as _, Icon, Sizable as _,
+    ActiveTheme as _, Icon, Selectable as _, Sizable as _,
+    button::{Button, ButtonVariants as _},
     scroll::{ScrollableElement as _, ScrollbarAxis},
     tooltip::Tooltip,
 };
@@ -15,11 +16,10 @@ use gpui_kit::*;
 use taskfactory::change::{Snapshot, Tasks};
 use taskfactory::language::tr;
 use taskfactory::refresh::Status;
-use taskfactory::timeline::{Line, Row, Shape, Timeline};
+use taskfactory::timeline::{Line, Row, Scale, Shape, Tick, Timeline, keep_in_view};
 
 use crate::{Taskfactory, detail, theme};
 
-const DAY_WIDTH: f32 = 48.;
 const LINE_HEIGHT: f32 = 28.;
 const HEADER_HEIGHT: f32 = 24.;
 /// Keeps the bar of a Task done in minutes wide enough to click.
@@ -31,28 +31,31 @@ const NOW_FROM_LEFT: f32 = 240.;
 #[derive(Default)]
 pub struct Scroll {
     handle: ScrollHandle,
-    /// The first day of the axis that the offset was set for. `None` to scroll to now.
-    first: Cell<Option<NaiveDate>>,
+    /// The first day and the scale of the axis that the offset was set for. `None` to scroll to
+    /// now.
+    axis: Cell<Option<(NaiveDate, Scale)>>,
 }
 
 impl Scroll {
     /// Has the Timeline show now when it is next drawn.
     pub fn show_now(&self) {
-        self.first.set(None);
+        self.axis.set(None);
     }
 
-    /// Keeps the times in view where they are when the axis now starts on another day, such as
-    /// after completed Tasks show.
-    fn place(&self, timeline: &Timeline, now: DateTime<Local>) {
+    /// Keeps the time in view where it is when the axis now starts on another day, such as after
+    /// completed Tasks show, or has another scale.
+    fn place(&self, timeline: &Timeline, scale: Scale, now: DateTime<Local>) {
         let offset = self.handle.offset();
-        let offset = match self.first.replace(Some(timeline.first)) {
+        let is = (timeline.first, scale);
+        let offset = match self.axis.replace(Some(is)) {
             None => {
-                let x = timeline.days_to(now) * DAY_WIDTH - NOW_FROM_LEFT;
+                let x = timeline.days_to(now) * scale.day_width() - NOW_FROM_LEFT;
                 point(px(-x.max(0.)), px(0.))
             }
-            Some(first) => {
-                let earlier = (first - timeline.first).num_days() as f32;
-                point(offset.x - px(earlier * DAY_WIDTH), offset.y)
+            Some(was) => {
+                // What is as far from the left edge as now is at first stays there.
+                let x = keep_in_view(-offset.x.as_f32(), was, is, NOW_FROM_LEFT);
+                point(px(-x), offset.y)
             }
         };
         self.handle.set_offset(offset);
@@ -63,19 +66,21 @@ impl Scroll {
 struct Canvas<'a> {
     timeline: &'a Timeline,
     tasks: &'a Tasks,
+    day_width: f32,
     /// How far the view is scrolled from the top left.
     scrolled: Point<f32>,
 }
 
 impl Canvas<'_> {
     fn x(&self, at: DateTime<Local>) -> f32 {
-        self.timeline.days_to(at) * DAY_WIDTH
+        self.timeline.days_to(at) * self.day_width
     }
 }
 
 /// `selected` is the Task that the detail panel shows.
 pub fn view(
-    timeline: &Timeline,
+    mut timeline: Timeline,
+    scale: Scale,
     tasks: &Tasks,
     selected: Option<&str>,
     scroll: &Scroll,
@@ -83,14 +88,20 @@ pub fn view(
     cx: &Context<Taskfactory>,
 ) -> Div {
     let now = Local::now();
-    scroll.place(timeline, now);
-    let width = timeline.days as f32 * DAY_WIDTH;
+    let day_width = scale.day_width();
+    let viewport = window.viewport_size();
+    let room = |width: f32| (width / day_width).ceil() as u32;
+    timeline.make_room(room(NOW_FROM_LEFT), room(viewport.width.as_f32()));
+    let timeline = &timeline;
+    scroll.place(timeline, scale, now);
+    let width = timeline.days as f32 * day_width;
     let height = HEADER_HEIGHT + timeline.lines.len() as f32 * LINE_HEIGHT;
     let offset = scroll.handle.offset();
     // The offset is brought within the content only as it is drawn.
     let canvas = Canvas {
         timeline,
         tasks,
+        day_width,
         scrolled: point(
             (-offset.x.as_f32()).clamp(0., width),
             (-offset.y.as_f32()).clamp(0., height),
@@ -102,12 +113,10 @@ pub fn view(
         let last = ((from + 2. * seen) / size).max(0.) as usize + 1;
         first.min(count)..last.min(count)
     };
-    let viewport = window.viewport_size();
-    let days = visible(
-        canvas.scrolled.x,
-        viewport.width.as_f32(),
-        DAY_WIDTH,
-        timeline.days as usize,
+    let columns = timeline.ticks(
+        scale,
+        canvas.scrolled.x / day_width,
+        (canvas.scrolled.x + viewport.width.as_f32()) / day_width,
     );
     let lines = visible(
         canvas.scrolled.y,
@@ -116,11 +125,10 @@ pub fn view(
         timeline.lines.len(),
     );
     let theme = cx.theme();
-    let day = |i: usize| timeline.first + Days::new(i as u64);
-    let at_day = |i: usize| {
+    let column = |tick: &Tick| {
         div()
             .absolute()
-            .left(px(i as f32 * DAY_WIDTH))
+            .left(px(tick.from * day_width))
             .h_full()
             .border_l_1()
             .border_color(theme.border.opacity(0.5))
@@ -136,18 +144,18 @@ pub fn view(
         .border_color(theme.border)
         .text_xs()
         .text_color(theme.muted_foreground)
-        .children(days.clone().map(|i| {
-            at_day(i)
-                .w(px(DAY_WIDTH))
+        .children(columns.iter().map(|tick| {
+            column(tick)
+                .w(px(tick.days * day_width))
                 .pl_1()
-                .child(day(i).format("%m/%d").to_string())
+                .child(tick.label.clone())
         }));
     let content = div()
         .relative()
         .flex_shrink_0()
         .w(px(width))
         .h(px(height))
-        .children(days.map(at_day))
+        .children(columns.iter().map(column))
         .children(lines.map(|i| {
             let line = div()
                 .absolute()
@@ -189,7 +197,7 @@ pub fn view(
                 .bg(theme.red.opacity(0.6)),
         )
         .child(header);
-    div()
+    let area = div()
         .relative()
         .flex_1()
         .min_h_0()
@@ -204,7 +212,44 @@ pub fn view(
                 .track_scroll(&scroll.handle)
                 .child(content),
         )
-        .scrollbar(&scroll.handle, ScrollbarAxis::Both)
+        .scrollbar(&scroll.handle, ScrollbarAxis::Both);
+    div()
+        .flex_1()
+        .min_h_0()
+        .flex()
+        .flex_col()
+        .gap_2()
+        .child(controls(scale, cx))
+        .child(area)
+}
+
+/// The buttons that pick the scale and go back to now.
+fn controls(scale: Scale, cx: &Context<Taskfactory>) -> Div {
+    let scales = [
+        ("scale-hour", Scale::Hour, tr("Hours", "시간")),
+        ("scale-day", Scale::Day, tr("Days", "일")),
+        ("scale-week", Scale::Week, tr("Weeks", "주")),
+        ("scale-month", Scale::Month, tr("Months", "월")),
+    ];
+    div()
+        .flex()
+        .gap_1()
+        .children(scales.map(|(id, of, name)| {
+            Button::new(id)
+                .ghost()
+                .small()
+                .label(name)
+                .selected(scale == of)
+                .on_click(cx.listener(move |this, _, _, cx| this.set_scale(of, cx)))
+        }))
+        .child(
+            Button::new("today")
+                .outline()
+                .small()
+                .ml_auto()
+                .label(tr("Today", "오늘"))
+                .on_click(cx.listener(|this, _, _, cx| this.show_today(cx))),
+        )
 }
 
 /// The bars and marks of a Task, or its title when it has no date. A click opens the Task and

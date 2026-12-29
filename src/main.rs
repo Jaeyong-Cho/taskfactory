@@ -40,7 +40,7 @@ use taskfactory::preview;
 use taskfactory::refresh::{self, Config, PAGE_SIZE, State};
 use taskfactory::setup::{self, Platform, Setup};
 use taskfactory::stats::Period;
-use taskfactory::timeline::Timeline;
+use taskfactory::timeline::{Scale, Timeline};
 use taskfactory::trail::Trail;
 use taskfactory::update::{self, Version};
 
@@ -225,8 +225,6 @@ struct Taskfactory {
     filter: Filter,
     /// The way back from the dependencies opened.
     trail: Trail,
-    /// Whether the Timeline shows in the table's place.
-    show_timeline: bool,
     timeline_scroll: timeline_view::Scroll,
     /// Whether the graphs show above the table.
     show_stats: bool,
@@ -344,7 +342,6 @@ impl Taskfactory {
                 ..Filter::default()
             },
             trail: Trail::default(),
-            show_timeline: false,
             timeline_scroll: timeline_view::Scroll::default(),
             show_stats: true,
             period: Period::Day,
@@ -562,6 +559,18 @@ impl Taskfactory {
     fn toggle_alerts(&mut self, cx: &mut Context<Self>) {
         self.layout.alerts_off = !self.layout.alerts_off;
         self.layout_changed = true;
+        cx.notify();
+    }
+
+    fn set_scale(&mut self, scale: Scale, cx: &mut Context<Self>) {
+        self.layout.scale = scale;
+        self.layout_changed = true;
+        cx.notify();
+    }
+
+    /// Scrolls the Timeline back to now.
+    fn show_today(&mut self, cx: &mut Context<Self>) {
+        self.timeline_scroll.show_now();
         cx.notify();
     }
 
@@ -1173,11 +1182,12 @@ impl Render for Taskfactory {
         let summaries = &self.state.summaries;
         let completed = summaries.iter().filter(|t| t.completed()).count();
         // Takes the table's place.
-        let timeline = (self.show_timeline && !empty).then(|| {
+        let timeline = (self.layout.timeline && !empty).then(|| {
             let timeline = Timeline::new(&self.rows, &self.state.tasks, Local::now());
             let shown = detailed.map(|task| task.summary.uuid.as_str());
             timeline_view::view(
-                &timeline,
+                timeline,
+                self.layout.scale,
                 &self.state.tasks,
                 shown,
                 &self.timeline_scroll,
@@ -1293,14 +1303,15 @@ impl Render for Taskfactory {
                     .ghost()
                     .small()
                     .icon(IconName::ChartGantt)
-                    .selected(self.show_timeline)
-                    .tooltip(if self.show_timeline {
+                    .selected(self.layout.timeline)
+                    .tooltip(if self.layout.timeline {
                         tr("Show the table", "표 보기")
                     } else {
                         tr("Show the Timeline", "Timeline 보기")
                     })
                     .on_click(cx.listener(|this, _, _, cx| {
-                        this.show_timeline = !this.show_timeline;
+                        this.layout.timeline = !this.layout.timeline;
+                        this.layout_changed = true;
                         this.timeline_scroll.show_now();
                         cx.notify();
                     })),
@@ -1450,7 +1461,7 @@ impl Render for Taskfactory {
                     )
                 }))
                 .children(placeholder)
-                .when(!empty && !self.show_timeline, |view| {
+                .when(!empty && !self.layout.timeline, |view| {
                     view.child(
                         div()
                             .flex_1()
@@ -1459,9 +1470,10 @@ impl Render for Taskfactory {
                     )
                 })
                 .children(timeline)
-                .when(!self.show_timeline && self.rows.len() > PAGE_SIZE, |view| {
-                    view.child(self.pager(cx))
-                }),
+                .when(
+                    !self.layout.timeline && self.rows.len() > PAGE_SIZE,
+                    |view| view.child(self.pager(cx)),
+                ),
         );
         // Spans the window's height like the side panel.
         let detail = detailed.map(|task| {
