@@ -16,6 +16,8 @@ fn tasks(title: &str) -> Tasks {
         start: at,
         end: None,
         due: at,
+        scheduled: None,
+        depends: Vec::new(),
         annotations: vec![at, None],
         changed_at: at,
     };

@@ -30,6 +30,20 @@ On macOS, only the app bundle sends alerts, not the bare binary. macOS asks for 
 
 A click on an image or a link to a file in an annotation shows it in a panel over the app: an image, or the text of a text file of up to 1 MiB. The text is syntax highlighted by the file extension. A Markdown file (`.md` or `.markdown`) is shown rendered, and the button in the title switches to its source and back. To close the panel, press Esc, click its close button or click outside it. The button beside the close button opens the file in the default app instead. Other files, such as PDFs, open in the default app right away.
 
+## Timeline
+
+The Timeline button at the top shows the tasks on a time axis in the table's place, and a second click brings the table back. The side panel's filters and the search apply to it as to the table, and it shows every task they leave, without pages. It opens with now in view, marked by a red line; scroll sideways for the past and the future, a day per column.
+
+| Task | Shown as |
+| --- | --- |
+| Completed | A bar from its creation to its completion, the same span as **Elapsed** in the table |
+| Active | A bar from its start to now, and a pale bar from now to the deadline |
+| Not started, with `scheduled` and `due` | A pale bar from the one to the other |
+| Not started, with one of them | A mark at that time |
+| Not started, with neither | Its title under **Undated** |
+
+A flag marks each deadline. An open task past its deadline is red. Tasks are grouped by project, in the order they begin; the undated ones follow in each group, each after the tasks it depends on. Hover over a bar or mark to see the title and dates, and click it to open the task in the detail panel.
+
 ## Activity
 
 Under **Activity** in the side panel, pick a row to show the tasks worked on or completed today, this week (from Monday) or this month, in local time. Click it again to clear it. The number beside a row counts all such tasks. While a row is picked, the completed tasks among them show even if completed tasks are hidden.

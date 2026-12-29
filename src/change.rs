@@ -29,6 +29,12 @@ pub struct Snapshot {
     /// When it was completed or deleted.
     pub end: Option<DateTime<Local>>,
     pub due: Option<DateTime<Local>>,
+    /// Not in the records of an earlier version, as `depends`. Neither is a Change.
+    #[serde(default)]
+    pub scheduled: Option<DateTime<Local>>,
+    /// The UUIDs of the Tasks it depends on.
+    #[serde(default)]
+    pub depends: Vec<String>,
     /// When each annotation was added.
     pub annotations: Vec<Option<DateTime<Local>>>,
     /// The `modified` of the last read that found a Change to the Task, or else of the first one.

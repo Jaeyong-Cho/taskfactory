@@ -10,6 +10,7 @@ mod seen;
 mod settings;
 mod sidebar;
 mod theme;
+mod timeline_view;
 mod viewer;
 
 use std::collections::HashSet;
@@ -39,6 +40,7 @@ use taskfactory::preview;
 use taskfactory::refresh::{self, Config, PAGE_SIZE, State};
 use taskfactory::setup::{self, Platform, Setup};
 use taskfactory::stats::Period;
+use taskfactory::timeline::Timeline;
 use taskfactory::trail::Trail;
 use taskfactory::update::{self, Version};
 
@@ -223,6 +225,9 @@ struct Taskfactory {
     filter: Filter,
     /// The way back from the dependencies opened.
     trail: Trail,
+    /// Whether the Timeline shows in the table's place.
+    show_timeline: bool,
+    timeline_scroll: timeline_view::Scroll,
     /// Whether the graphs show above the table.
     show_stats: bool,
     /// The span the statistics are counted in.
@@ -339,6 +344,8 @@ impl Taskfactory {
                 ..Filter::default()
             },
             trail: Trail::default(),
+            show_timeline: false,
+            timeline_scroll: timeline_view::Scroll::default(),
             show_stats: true,
             period: Period::Day,
             stats_view: graphs::View::Total,
@@ -672,6 +679,7 @@ impl Taskfactory {
         self.search
             .update(cx, |search, cx| search.set_value("", window, cx));
         self.trail = Trail::default();
+        self.timeline_scroll.show_now();
         // The same UUID can be on both machines.
         self.table.update(cx, |table, cx| table.clear_selection(cx));
         // With no rows left, this also drops the page's load and error.
@@ -803,6 +811,12 @@ impl Taskfactory {
         self.turned = true;
         self.selecting = Some(uuid.to_owned());
         self.load_page(cx);
+    }
+
+    /// Opens the Task that was clicked on the Timeline.
+    fn show_task(&mut self, uuid: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.unpeek();
+        self.open(uuid, window, cx);
     }
 
     /// Opens the Task of an Unseen Change. A deleted one cannot be opened, so it is seen.
@@ -1158,6 +1172,19 @@ impl Render for Taskfactory {
         let side_shown = has_side && self.side_open;
         let summaries = &self.state.summaries;
         let completed = summaries.iter().filter(|t| t.completed()).count();
+        // Takes the table's place.
+        let timeline = (self.show_timeline && !empty).then(|| {
+            let timeline = Timeline::new(&self.rows, &self.state.tasks, Local::now());
+            let shown = detailed.map(|task| task.summary.uuid.as_str());
+            timeline_view::view(
+                &timeline,
+                &self.state.tasks,
+                shown,
+                &self.timeline_scroll,
+                window,
+                cx,
+            )
+        });
         // Takes the table's place, saying why it is empty.
         let placeholder =
             (empty && self.state.refreshed_at.is_some() && self.state.error.is_none()).then(|| {
@@ -1258,6 +1285,24 @@ impl Render for Taskfactory {
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.filter.hide_completed = !this.filter.hide_completed;
                         this.filter_changed(cx);
+                    })),
+            )
+            .child(
+                Button::new("timeline")
+                    .occlude()
+                    .ghost()
+                    .small()
+                    .icon(IconName::ChartGantt)
+                    .selected(self.show_timeline)
+                    .tooltip(if self.show_timeline {
+                        tr("Show the table", "표 보기")
+                    } else {
+                        tr("Show the Timeline", "Timeline 보기")
+                    })
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.show_timeline = !this.show_timeline;
+                        this.timeline_scroll.show_now();
+                        cx.notify();
                     })),
             )
             .child(
@@ -1405,7 +1450,7 @@ impl Render for Taskfactory {
                     )
                 }))
                 .children(placeholder)
-                .when(!empty, |view| {
+                .when(!empty && !self.show_timeline, |view| {
                     view.child(
                         div()
                             .flex_1()
@@ -1413,7 +1458,8 @@ impl Render for Taskfactory {
                             .child(DataTable::new(&self.table).stripe(true)),
                     )
                 })
-                .when(self.rows.len() > PAGE_SIZE, |view| {
+                .children(timeline)
+                .when(!self.show_timeline && self.rows.len() > PAGE_SIZE, |view| {
                     view.child(self.pager(cx))
                 }),
         );

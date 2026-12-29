@@ -745,6 +745,8 @@ fn snapshots(source: &Source) -> Result<Tasks, Error> {
                 start: task.summary.start,
                 end: task.summary.end,
                 due: task.due,
+                scheduled: task.scheduled,
+                depends: task.depends,
                 annotations: task.annotations.iter().map(|a| a.entry).collect(),
                 changed_at: task.modified,
             };

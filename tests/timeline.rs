@@ -1,0 +1,255 @@
+//! Which bars, marks, groups and order the Timeline makes of the Tasks at a given time.
+
+use chrono::{DateTime, Local, NaiveDate, TimeZone as _};
+use serde_json::json;
+use taskfactory::change::{Snapshot, Tasks};
+use taskfactory::filter::Filter;
+use taskfactory::refresh::{Status, Summary};
+use taskfactory::timeline::{Line, Row, Shape, Timeline};
+
+/// Noon on a day of January 2027.
+fn at(day: u32) -> DateTime<Local> {
+    Local.with_ymd_and_hms(2027, 1, day, 12, 0, 0).unwrap()
+}
+
+fn now() -> DateTime<Local> {
+    at(15)
+}
+
+fn pending() -> Snapshot {
+    Snapshot {
+        title: String::new(),
+        project: String::new(),
+        status: Status::Pending,
+        entry: Some(at(1)),
+        start: None,
+        end: None,
+        due: None,
+        scheduled: None,
+        depends: Vec::new(),
+        annotations: Vec::new(),
+        changed_at: None,
+    }
+}
+
+fn completed(end: u32) -> Snapshot {
+    Snapshot {
+        status: Status::Completed,
+        end: Some(at(end)),
+        ..pending()
+    }
+}
+
+/// The Timeline of these Tasks by UUID, listed in this order.
+fn timeline(tasks: &[(&str, Snapshot)]) -> Timeline {
+    let rows: Vec<String> = tasks.iter().map(|(uuid, _)| uuid.to_string()).collect();
+    let tasks = tasks.iter().cloned();
+    let tasks: Tasks = tasks.map(|(uuid, task)| (uuid.to_owned(), task)).collect();
+    Timeline::new(&rows, &tasks, now())
+}
+
+fn row(task: Snapshot) -> Row {
+    let lines = timeline(&[("a", task)]).lines;
+    let row = lines.into_iter().find_map(|line| match line {
+        Line::Task(row) => Some(row),
+        _ => None,
+    });
+    row.unwrap()
+}
+
+#[test]
+fn each_kind_of_task_takes_the_shapes_of_the_spec() {
+    use Shape::*;
+    let due = |due: u32, task: Snapshot| Snapshot {
+        due: Some(at(due)),
+        ..task
+    };
+    let started = Snapshot {
+        start: Some(at(10)),
+        ..pending()
+    };
+    let scheduled = Snapshot {
+        scheduled: Some(at(18)),
+        ..pending()
+    };
+    let cases = [
+        ("completed", completed(5), vec![Done(at(1), at(5))]),
+        (
+            "completed with a deadline",
+            due(3, completed(5)),
+            vec![Done(at(1), at(5)), Due(at(3))],
+        ),
+        ("active", started.clone(), vec![Progress(at(10), now())]),
+        (
+            "active with a deadline ahead",
+            due(20, started.clone()),
+            vec![Progress(at(10), now()), Plan(now(), at(20)), Due(at(20))],
+        ),
+        (
+            "active and overdue",
+            due(12, started),
+            vec![Progress(at(10), now()), Due(at(12))],
+        ),
+        (
+            "scheduled and due",
+            due(20, scheduled.clone()),
+            vec![Plan(at(18), at(20)), Due(at(20))],
+        ),
+        ("only scheduled", scheduled, vec![Scheduled(at(18))]),
+        ("only due", due(20, pending()), vec![Due(at(20))]),
+        ("neither", pending(), vec![]),
+    ];
+    for (case, task, shapes) in cases {
+        assert_eq!(row(task).shapes, shapes, "{case}");
+    }
+}
+
+#[test]
+fn an_open_task_past_its_deadline_is_overdue() {
+    let due = |day, task: Snapshot| Snapshot {
+        due: Some(at(day)),
+        ..task
+    };
+    assert!(row(due(14, pending())).overdue);
+    assert!(!row(due(16, pending())).overdue);
+    assert!(!row(due(14, completed(15))).overdue);
+}
+
+/// The lines in short: a project's name, `undated`, or a Task's UUID.
+fn lines(tasks: &[(&str, Snapshot)]) -> Vec<String> {
+    let lines = timeline(tasks).lines.into_iter();
+    lines
+        .map(|line| match line {
+            Line::Project(name) => format!("[{name}]"),
+            Line::Undated => "undated".to_owned(),
+            Line::Task(row) => row.uuid,
+        })
+        .collect()
+}
+
+fn within(project: &str, task: Snapshot) -> Snapshot {
+    Snapshot {
+        project: project.to_owned(),
+        ..task
+    }
+}
+
+fn after(dependencies: &[&str], task: Snapshot) -> Snapshot {
+    Snapshot {
+        depends: dependencies.iter().map(|uuid| uuid.to_string()).collect(),
+        ..task
+    }
+}
+
+fn scheduled(day: u32) -> Snapshot {
+    Snapshot {
+        scheduled: Some(at(day)),
+        ..pending()
+    }
+}
+
+#[test]
+fn rows_group_by_project_in_the_order_they_begin() {
+    let tasks = [
+        ("none", scheduled(2)),
+        ("b", within("beta", scheduled(9))),
+        ("sub", within("alpha.sub", scheduled(3))),
+        ("late", within("alpha", scheduled(20))),
+        ("early", within("alpha", completed(30))),
+        ("dash", within("alpha-x", scheduled(3))),
+    ];
+    assert_eq!(
+        lines(&tasks),
+        [
+            "[alpha]",
+            "early",
+            "late",
+            "[alpha.sub]",
+            "sub",
+            "[alpha-x]",
+            "dash",
+            "[beta]",
+            "b",
+            "[]",
+            "none"
+        ]
+    );
+}
+
+#[test]
+fn undated_tasks_follow_their_group_in_dependency_order() {
+    let tasks = [
+        ("last", within("a", after(&["middle"], pending()))),
+        ("free", within("a", pending())),
+        // Waits for `first` by way of a dated Task of another project.
+        ("middle", within("a", after(&["elsewhere"], pending()))),
+        ("elsewhere", within("b", after(&["first"], scheduled(4)))),
+        ("first", within("a", pending())),
+        ("dated", within("a", scheduled(8))),
+    ];
+    assert_eq!(
+        lines(&tasks),
+        [
+            "[a]",
+            "dated",
+            "undated",
+            "first",
+            "middle",
+            "last",
+            "free",
+            "[b]",
+            "elsewhere"
+        ]
+    );
+}
+
+#[test]
+fn a_cycle_of_dependencies_still_lists_each_task_once() {
+    let tasks = [
+        ("a", after(&["b"], pending())),
+        ("b", after(&["a"], pending())),
+    ];
+    assert_eq!(lines(&tasks), ["[]", "undated", "b", "a"]);
+}
+
+/// The rows the app hands over are those the `Filter` shows, over all pages.
+#[test]
+fn every_row_the_filter_shows_is_drawn() {
+    let tasks: Tasks = (0..120)
+        .map(|i| {
+            let task = if i % 2 == 0 { pending() } else { completed(5) };
+            (i.to_string(), task)
+        })
+        .collect();
+    let summaries: Vec<Summary> = tasks
+        .iter()
+        .map(|(uuid, task)| {
+            serde_json::from_value(json!({"uuid": uuid, "status": task.status})).unwrap()
+        })
+        .collect();
+    let count = |hide_completed| {
+        let filter = Filter {
+            hide_completed,
+            ..Filter::default()
+        };
+        let rows: Vec<String> = (summaries.iter())
+            .filter(|task| filter.shows(task, now()))
+            .map(|task| task.uuid.clone())
+            .collect();
+        let lines = Timeline::new(&rows, &tasks, now()).lines.into_iter();
+        lines.filter(|line| matches!(line, Line::Task(_))).count()
+    };
+    assert_eq!((count(false), count(true)), (120, 60));
+}
+
+#[test]
+fn the_days_reach_around_now_and_every_shape() {
+    let midnight = |day| NaiveDate::from_ymd_opt(2027, 1, day).unwrap();
+    let empty = timeline(&[]);
+    assert_eq!((empty.first, empty.days), (midnight(12), 3 + 30 + 1));
+    let wide = timeline(&[("a", completed(5)), ("b", scheduled(31))]);
+    // From three days before the creation on the 1st to 30 days after the 31st.
+    assert_eq!(wide.first, NaiveDate::from_ymd_opt(2026, 12, 29).unwrap());
+    assert_eq!(wide.days, 3 + 30 + 30 + 1);
+    assert_eq!(wide.days_to(at(1)), 3.5);
+}

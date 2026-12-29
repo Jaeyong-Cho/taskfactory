@@ -1481,3 +1481,17 @@ fn a_state_names_the_machine_that_its_tasks_were_read_from() {
 
     assert_eq!(failed.machine, "This computer");
 }
+
+#[test]
+fn every_task_is_read_with_when_it_is_scheduled_and_what_it_depends_on() {
+    let fixture = Fixture::new();
+    fixture.add(&["blocker"]);
+    fixture.add(&["depends:1", "scheduled:2027-01-03T10:00", "planned"]);
+
+    let state = fixture.refresh();
+
+    let planned = &state.tasks[&fixture.uuid("planned")];
+    let scheduled = planned.scheduled.map(|at| at.naive_local().to_string());
+    assert_eq!(scheduled.as_deref(), Some("2027-01-03 10:00:00"));
+    assert_eq!(planned.depends, [fixture.uuid("blocker")]);
+}
