@@ -22,7 +22,7 @@ pub struct Expanded {
 
 /// The Task in the dialog over the Timeline's.
 pub struct Detail {
-    uuid: String,
+    pub uuid: String,
     /// The one before stays until the Task of `uuid` arrives.
     pub task: Option<refresh::Task>,
     /// Why the Task of `uuid` could not be read.
@@ -456,6 +456,86 @@ mod tests {
         open_dialogs(cx);
         alerted(cx, Target::Several);
         view.read_with(cx, |this, _| assert!(this.bell_open));
+    }
+
+    #[gpui_kit::test]
+    fn a_completed_task_with_an_unseen_change_shows_until_it_is_left(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let config = source(dir.path());
+        add(&config, &["open"]);
+        add(&config, &["project:home.garden", "+next", "changed"]);
+        add(&config, &["project:old", "quiet"]);
+        let task = |args: &[&str]| {
+            let mut task = Command::new(&config.local_task);
+            assert!(task.args(args).status().unwrap().success());
+        };
+        task(&["description:quiet", "done"]);
+        let (view, cx) = timeline_window(config.clone(), cx);
+        let uuid = |cx: &VisualTestContext, title: &str| {
+            view.read_with(cx, |this, _| {
+                let mut tasks = this.state.tasks.iter();
+                let task = tasks.find(|(_, task)| task.title == title);
+                task.unwrap().0.clone()
+            })
+        };
+        let (open, changed, quiet) = (uuid(cx, "open"), uuid(cx, "changed"), uuid(cx, "quiet"));
+        let complete = |cx: &mut VisualTestContext| {
+            task(&["description:changed", "done"]);
+            view.update(cx, |this, cx| this.load(cx));
+            settle(cx);
+        };
+        let rows = |cx: &VisualTestContext| {
+            view.read_with(cx, |this, cx| {
+                let mut rows: Vec<String> = this
+                    .table
+                    .read(cx)
+                    .delegate()
+                    .tasks
+                    .iter()
+                    .map(|task| task.description.clone())
+                    .collect();
+                rows.sort();
+                rows
+            })
+        };
+        let click = |cx: &mut VisualTestContext, uuid: &str| {
+            cx.update(|window, cx| view.update(cx, |this, cx| this.open(uuid, window, cx)));
+            settle(cx);
+        };
+
+        complete(cx);
+        assert_eq!(rows(cx), ["changed", "open"]);
+        view.read_with(cx, |this, _| {
+            let listed = |name: &str| (name.to_owned(), 1);
+            assert_eq!(this.projects, [listed("home"), listed("home.garden")]);
+            assert_eq!(this.tags, [listed("next")]);
+        });
+
+        // Seen, but it stays while the detail panel shows it.
+        click(cx, &changed);
+        view.read_with(cx, |this, cx| {
+            assert!(this.unseen.is_empty());
+            assert_eq!(this.detailed(cx).unwrap().summary.uuid, changed);
+        });
+        assert_eq!(rows(cx), ["changed", "open"]);
+
+        click(cx, &open);
+        assert_eq!(rows(cx), ["open"]);
+        view.read_with(cx, |this, _| assert!(this.projects.is_empty()));
+
+        // Opening a hidden one brings only that one, and closing the panel hides it again.
+        click(cx, &quiet);
+        assert_eq!(rows(cx), ["open", "quiet"]);
+        view.read_with(cx, |this, cx| {
+            assert!(this.filter.hide_completed);
+            assert_eq!(this.detailed(cx).unwrap().summary.uuid, quiet);
+        });
+        view.update(cx, |this, cx| {
+            this.detail = crate::detail::View::Closed;
+            cx.notify();
+        });
+        settle(cx);
+        assert_eq!(rows(cx), ["open"]);
     }
 
     #[gpui_kit::test]
