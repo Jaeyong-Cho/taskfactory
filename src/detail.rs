@@ -67,34 +67,7 @@ pub fn panel(
     config: &Config,
     cx: &Context<Taskfactory>,
 ) -> impl IntoElement {
-    let content = v_flex().size_full().gap_4().px_3().pt_3().text_sm();
-    // Each Task scrolls from its own top.
-    let id = SharedString::from(task.summary.uuid.clone());
-    let content = content
-        .children(previous.map(|previous| back(previous, cx)))
-        .child(
-            div()
-                .text_lg()
-                .font_semibold()
-                .child(task.description.clone()),
-        )
-        .child(attributes(task, Local::now(), cx))
-        .children((!task.dependencies.is_empty()).then(|| {
-            section(tr("Depends on", "의존하는 Task"), cx).children(
-                task.dependencies
-                    .iter()
-                    .map(|item| dependency(task, item, summaries, cx)),
-            )
-        }))
-        .children((!task.annotations.is_empty()).then(|| {
-            let uuid = &task.summary.uuid;
-            section("Annotation", cx).children(
-                task.annotations
-                    .iter()
-                    .enumerate()
-                    .map(|(index, item)| annotation(uuid, index, item, config, cx)),
-            )
-        }));
+    let content = content(task, summaries, previous, config, cx);
     let (width, icon, notice, update) = match frame {
         Frame::Beside(width) => (Some(width), None, None, None),
         Frame::Full {
@@ -150,12 +123,7 @@ pub fn panel(
         })
         .child(title_bar)
         .children(notice.map(|notice| div().px_3().pt_2().child(notice)))
-        .child(
-            div()
-                .flex_1()
-                .min_h_0()
-                .child(content.overflow_y_scrollbar().id(id)),
-        )
+        .child(div().flex_1().min_h_0().child(content))
         .children(width.map(|_| {
             resize_handle("detail-edge", Axis::Horizontal)
                 .inside(HandleEdge::Leading)
@@ -163,6 +131,45 @@ pub fn panel(
                     cx.new(|_| drag.clone())
                 })
         }))
+}
+
+/// What the panel says of the Task, scrolling under the way back to `previous`.
+pub fn content(
+    task: &Task,
+    summaries: &[Summary],
+    previous: Option<&str>,
+    config: &Config,
+    cx: &Context<Taskfactory>,
+) -> impl IntoElement + use<> {
+    let content = v_flex().size_full().gap_4().px_3().pt_3().text_sm();
+    // Each Task scrolls from its own top.
+    let id = SharedString::from(task.summary.uuid.clone());
+    let content = content
+        .children(previous.map(|previous| back(previous, cx)))
+        .child(
+            div()
+                .text_lg()
+                .font_semibold()
+                .child(task.description.clone()),
+        )
+        .child(attributes(task, Local::now(), cx))
+        .children((!task.dependencies.is_empty()).then(|| {
+            section(tr("Depends on", "의존하는 Task"), cx).children(
+                task.dependencies
+                    .iter()
+                    .map(|item| dependency(task, item, summaries, cx)),
+            )
+        }))
+        .children((!task.annotations.is_empty()).then(|| {
+            let uuid = &task.summary.uuid;
+            section("Annotation", cx).children(
+                task.annotations
+                    .iter()
+                    .enumerate()
+                    .map(|(index, item)| annotation(uuid, index, item, config, cx)),
+            )
+        }));
+    content.overflow_y_scrollbar().id(id)
 }
 
 /// A part of the panel under its own heading.

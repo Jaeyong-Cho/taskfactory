@@ -46,6 +46,8 @@ The buttons above it pick what a column is: **Hours**, **Days** (the default), *
 
 A flag marks each deadline. An open task past its deadline is red. Tasks are grouped by project, in the order they begin; the undated ones follow in each group, each after the tasks it depends on. Hover over a bar or mark to see the title and dates, and click it to open the task in the detail panel. Arrows join the task in the panel to the tasks it depends on and to those that depend on it, each pointing at the task that waits. Tasks the filters hide get none.
 
+The button with two arrows, at the end of those above the Timeline, expands it into a dialog that nearly fills the window, at the same scale and time. A click on a task there opens its details in a smaller dialog on top. Following a dependency changes what that dialog shows, with a way back, and leaves the filters as they are. Esc or a click outside closes the dialog on top only.
+
 ## Activity
 
 Under **Activity** in the side panel, pick a row to show the tasks worked on or completed today, this week (from Monday) or this month, in local time. Click it again to clear it. The number beside a row counts all such tasks. While a row is picked, the completed tasks among them show even if completed tasks are hidden.

@@ -4,6 +4,12 @@ version = "0.9.0"
 edition = "2024"
 publish = false
 
+[features]
+# The tests that drive the window: `cargo test --release --locked --features gui-test`. Not a
+# dev-dependency: `cargo test` builds the app that CI ships, which would then carry GPUI's test
+# support.
+gui-test = ["gpui-kit/test-support"]
+
 [dependencies]
 # Pinned (ADR 0002). Cargo.lock holds the transitive GPUI crates; CI builds with --locked.
 gpui-kit = { version = "=1.1.0", features = ["syntect"] }

@@ -12,6 +12,7 @@ mod sidebar;
 mod theme;
 mod timeline_view;
 mod viewer;
+mod zoom;
 
 use std::collections::HashSet;
 use std::mem;
@@ -23,7 +24,7 @@ use chrono::{DateTime, Local, NaiveDate};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
     ActiveTheme as _, Disableable as _, Icon, Selectable as _, SelectionKey, Sizable as _,
-    TitleBar,
+    TitleBar, WindowExt as _,
     button::{Button, ButtonVariants as _},
     h_flex,
     input::{Escape, Input, InputEvent, InputState},
@@ -226,6 +227,8 @@ struct Taskfactory {
     /// The way back from the dependencies opened.
     trail: Trail,
     timeline_scroll: timeline_view::Scroll,
+    /// The Timeline in a dialog.
+    zoom: zoom::Zoom,
     /// Whether the graphs show above the table.
     show_stats: bool,
     /// The span the statistics are counted in.
@@ -292,7 +295,12 @@ struct Taskfactory {
 }
 
 impl Taskfactory {
-    fn new(mut layout: Layout, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    fn new(
+        mut layout: Layout,
+        config: Config,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let rows = TaskRows {
             tasks: Vec::new(),
             widths: Vec::new(),
@@ -334,7 +342,7 @@ impl Taskfactory {
         layout.detail_width = layout.detail_width.filter(|width| width.is_finite());
         let mut this = Self {
             window: window.window_handle(),
-            config: config(),
+            config,
             state: State::default(),
             refresh_load: None,
             filter: Filter {
@@ -343,6 +351,7 @@ impl Taskfactory {
             },
             trail: Trail::default(),
             timeline_scroll: timeline_view::Scroll::default(),
+            zoom: zoom::Zoom::default(),
             show_stats: true,
             period: Period::Day,
             stats_view: graphs::View::Total,
@@ -471,6 +480,10 @@ impl Taskfactory {
     }
 
     fn check_updates(cx: &Context<Self>) -> Task<()> {
+        // The tests stay off the network.
+        if cfg!(test) {
+            return Task::ready(());
+        }
         cx.spawn(async move |this, cx| {
             loop {
                 let found = cx.background_spawn(async { update::check() }).await;
@@ -571,6 +584,7 @@ impl Taskfactory {
     /// Scrolls the Timeline back to now.
     fn show_today(&mut self, cx: &mut Context<Self>) {
         self.timeline_scroll.show_now();
+        self.zoom.scroll.show_now();
         cx.notify();
     }
 
@@ -638,6 +652,7 @@ impl Taskfactory {
                 if let Some(task) = &this.peeked {
                     this.peek(task.summary.uuid.clone(), cx);
                 }
+                this.reread_in_dialog(cx);
                 this.show_rows(cx);
             });
         }));
@@ -822,8 +837,13 @@ impl Taskfactory {
         self.load_page(cx);
     }
 
-    /// Opens the Task that was clicked on the Timeline.
+    /// Opens the Task that was clicked on the Timeline, over the one in a dialog if that is where
+    /// it was clicked.
     fn show_task(&mut self, uuid: &str, window: &mut Window, cx: &mut Context<Self>) {
+        if window.has_active_dialog(cx) {
+            self.show_in_dialog(uuid.to_owned(), window, cx);
+            return;
+        }
         self.unpeek();
         self.open(uuid, window, cx);
     }
@@ -930,8 +950,12 @@ impl Taskfactory {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.trail.follow(from, title, to);
-        self.open(to, window, cx);
+        if self.zoom.detail.is_some() {
+            self.follow_in_dialog(from, title, to, cx);
+        } else {
+            self.trail.follow(from, title, to);
+            self.open(to, window, cx);
+        }
     }
 
     /// The title of the Task that the selected dependency was opened from, while it is still
@@ -946,7 +970,10 @@ impl Taskfactory {
 
     /// Opens the `previous` Task, if there is one.
     fn back(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.previous(cx).is_some()
+        if self.zoom.detail.is_some() {
+            self.back_in_dialog(cx);
+        } else if !window.has_active_dialog(cx)
+            && self.previous(cx).is_some()
             && let Some(uuid) = self.trail.back()
         {
             self.open(&uuid, window, cx);
@@ -1139,6 +1166,10 @@ fn select_language(language: Language) {
 /// are off. Not in `config.toml`, which is the user's own. `None` when the OS has no local data
 /// directory.
 fn layout_file() -> Option<PathBuf> {
+    // The tests leave the user's files alone.
+    if cfg!(test) {
+        return None;
+    }
     Some(
         dirs::data_local_dir()?
             .join("taskfactory")
@@ -1191,6 +1222,7 @@ impl Render for Taskfactory {
                 &self.state.tasks,
                 shown,
                 &self.timeline_scroll,
+                true,
                 window,
                 cx,
             )
@@ -1594,7 +1626,7 @@ fn main() {
                 ..TitleBar::window_options()
             };
             gpui_kit::open_window(options, cx, |window, cx| {
-                let view = cx.new(|cx| Taskfactory::new(layout, window, cx));
+                let view = cx.new(|cx| Taskfactory::new(layout, config(), window, cx));
                 // Global, so that the keys work wherever the focus is, or with none.
                 let target = view.clone();
                 cx.on_action(move |_: &Refresh, cx| target.update(cx, Taskfactory::load));

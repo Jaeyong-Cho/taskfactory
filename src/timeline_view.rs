@@ -34,7 +34,7 @@ const ARROW_BEND: f32 = 20.;
 /// Where the Timeline is scrolled to.
 #[derive(Default)]
 pub struct Scroll {
-    handle: ScrollHandle,
+    pub(crate) handle: ScrollHandle,
     /// The first day and the scale of the axis that the offset was set for. `None` to scroll to
     /// now.
     axis: Cell<Option<(NaiveDate, Scale)>>,
@@ -44,6 +44,12 @@ impl Scroll {
     /// Has the Timeline show now when it is next drawn.
     pub fn show_now(&self) {
         self.axis.set(None);
+    }
+
+    /// Scrolls to where `other` is.
+    pub fn follow(&self, other: &Scroll) {
+        self.axis.set(other.axis.get());
+        self.handle.set_offset(other.handle.offset());
     }
 
     /// Keeps the time in view where it is when the axis now starts on another day, such as after
@@ -141,13 +147,16 @@ fn arrows(canvas: &Canvas, selected: &str, color: Hsla) -> impl IntoElement + us
     .size_full()
 }
 
-/// `selected` is the Task that the detail panel shows.
+/// `selected` is the Task whose dependencies are drawn. With `expand`, there is a button that grows
+/// the Timeline into a dialog.
+#[allow(clippy::too_many_arguments)]
 pub fn view(
     mut timeline: Timeline,
     scale: Scale,
     tasks: &Tasks,
     selected: Option<&str>,
     scroll: &Scroll,
+    expand: bool,
     window: &Window,
     cx: &Context<Taskfactory>,
 ) -> Div {
@@ -284,12 +293,12 @@ pub fn view(
         .flex()
         .flex_col()
         .gap_2()
-        .child(controls(scale, cx))
+        .child(controls(scale, expand, cx))
         .child(area)
 }
 
-/// The buttons that pick the scale and go back to now.
-fn controls(scale: Scale, cx: &Context<Taskfactory>) -> Div {
+/// The buttons that pick the scale, go back to now and grow the Timeline.
+fn controls(scale: Scale, expand: bool, cx: &Context<Taskfactory>) -> Div {
     let scales = [
         ("scale-hour", Scale::Hour, tr("Hours", "시간")),
         ("scale-day", Scale::Day, tr("Days", "일")),
@@ -315,6 +324,14 @@ fn controls(scale: Scale, cx: &Context<Taskfactory>) -> Div {
                 .label(tr("Today", "오늘"))
                 .on_click(cx.listener(|this, _, _, cx| this.show_today(cx))),
         )
+        .children(expand.then(|| {
+            Button::new("expand-timeline")
+                .ghost()
+                .small()
+                .icon(IconName::Maximize2)
+                .tooltip(tr("Expand the Timeline", "Timeline 확대"))
+                .on_click(cx.listener(|this, _, window, cx| this.expand_timeline(window, cx)))
+        }))
 }
 
 /// The bars and marks of a Task, or its title when it has no date. A click opens the Task and
