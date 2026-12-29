@@ -66,6 +66,8 @@ pub(crate) fn within(project: &str, ancestor: &str) -> bool {
 #[derive(Default)]
 pub struct Filter {
     pub hide_completed: bool,
+    /// The UUIDs of the completed Tasks that count although `hide_completed` is set.
+    pub kept: HashSet<String>,
     pub project: Option<String>,
     pub tag: Option<String>,
     /// While set, it alone decides whether completed Tasks count, not `hide_completed`.
@@ -153,11 +155,16 @@ impl Filter {
                 .any(|text| text.to_lowercase().contains(&search))
     }
 
+    /// Whether the Task is left out as a completed one, when no activity is picked.
+    pub fn hides(&self, task: &Summary) -> bool {
+        self.hide_completed && task.completed() && !self.kept.contains(&task.uuid)
+    }
+
     /// Whether the Task counts toward the lists.
     fn lists(&self, task: &Summary, now: DateTime<Local>) -> bool {
         match self.activity {
             Some(activity) => activity.holds(task, now),
-            None => !(self.hide_completed && task.completed()),
+            None => !self.hides(task),
         }
     }
 }
