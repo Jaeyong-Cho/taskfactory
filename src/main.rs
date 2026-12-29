@@ -807,22 +807,26 @@ impl Taskfactory {
         }));
     }
 
-    /// Selects the Task in the table, clearing the `Filter` first if it hides the Task, and
-    /// turning to its page.
+    /// Selects the Task in the table, turning to its page. A `Filter` that hides the Task is
+    /// cleared first, except that completed ones stay hidden but for this one.
     fn open(&mut self, uuid: &str, window: &mut Window, cx: &mut Context<Self>) {
         let Some(task) = self.state.summaries.iter().find(|task| task.uuid == uuid) else {
             return;
         };
+        // For the listing here only. `kept` names it once it is selected or to be selected.
+        self.filter.kept.insert(uuid.to_owned());
         let cleared = !self.filter.shows(task, Local::now());
         if cleared {
             self.filter = Filter {
-                // Opening an open Task does not bring the completed ones back.
-                hide_completed: self.filter.hide_completed && !task.completed(),
+                hide_completed: self.filter.hide_completed,
+                kept: mem::take(&mut self.filter.kept),
                 ..Filter::default()
             };
             self.search_load = None;
             self.search
                 .update(cx, |search, cx| search.set_value("", window, cx));
+        }
+        if cleared || !self.rows.iter().any(|row| row == uuid) {
             self.list_rows();
         }
         let Some(position) = self.rows.iter().position(|row| row == uuid) else {
@@ -984,6 +988,44 @@ impl Taskfactory {
         }
     }
 
+    /// The Tasks that stay listed even if completed while completed ones are hidden: those with an
+    /// Unseen Change, the one to be selected and those whose detail the user has open.
+    fn kept(&self, cx: &App) -> HashSet<String> {
+        let dialog = self.expanded.detail.as_ref();
+        self.unseen
+            .iter()
+            .map(|task| &task.uuid)
+            .chain(self.detailed(cx).map(|task| &task.summary.uuid))
+            .chain(&self.selecting)
+            .chain(dialog.map(|dialog| &dialog.uuid))
+            .cloned()
+            .collect()
+    }
+
+    /// Lists anew once a Task is to stay listed or no longer is.
+    fn keep_rows(&mut self, cx: &mut Context<Self>) {
+        let kept = self.kept(cx);
+        if kept == self.filter.kept {
+            return;
+        }
+        // A row that goes can move the selected Task to the page before.
+        let selected = self.detailed(cx).map(|task| task.summary.uuid.clone());
+        self.filter.kept = kept;
+        let before = mem::take(&mut self.rows);
+        self.list_rows();
+        if self.rows == before {
+            return;
+        }
+        if self.selecting.is_none()
+            && let Some(uuid) = selected
+            && let Some(position) = self.rows.iter().position(|row| *row == uuid)
+            && position / PAGE_SIZE != self.page
+        {
+            self.selecting = Some(uuid);
+        }
+        self.show_page(cx);
+    }
+
     /// Lists the activity counts, projects, tags and rows that the `State` and the `Filter` give.
     fn list_rows(&mut self) {
         let now = Local::now();
@@ -1004,10 +1046,16 @@ impl Taskfactory {
             .collect();
     }
 
-    /// Lists anew and loads the page, or the last one if there are now fewer. A Task that is yet
-    /// to be selected may have moved to another page.
+    /// Lists anew and shows the page of what is listed.
     fn show_rows(&mut self, cx: &mut Context<Self>) {
+        self.filter.kept = self.kept(cx);
         self.list_rows();
+        self.show_page(cx);
+    }
+
+    /// Loads the page of the listed rows, or the last one if there are now fewer. A Task that is
+    /// yet to be selected may have moved to another page.
+    fn show_page(&mut self, cx: &mut Context<Self>) {
         if let Some(uuid) = &self.selecting
             && let Some(position) = self.rows.iter().position(|row| row == uuid)
         {
@@ -1202,6 +1250,8 @@ impl Render for Taskfactory {
         if window.is_window_active() {
             self.see_shown(true, cx);
         }
+        // Here, where what selecting a row or closing the panel leads to has all happened.
+        self.keep_rows(cx);
         let table = self.table.read(cx);
         let tasks = &table.delegate().tasks;
         // Not by the table's Tasks, which are still on their way at first.
@@ -1517,11 +1567,7 @@ impl Render for Taskfactory {
             detail::panel(task, summaries, self.previous(cx), frame, &self.config, cx)
         });
         let side = side_shown.then(|| {
-            let hidden = if self.filter.hide_completed {
-                completed
-            } else {
-                0
-            };
+            let hidden = summaries.iter().filter(|t| self.filter.hides(t)).count();
             let width = self
                 .layout
                 .side_width

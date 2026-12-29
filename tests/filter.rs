@@ -276,3 +276,29 @@ fn under_an_activity_a_selection_with_no_match_stays_listed() {
     assert_eq!(filter.project.as_deref(), Some("home.garden"));
     assert_eq!(filter.tag.as_deref(), Some("a"));
 }
+
+#[test]
+fn a_kept_completed_task_is_shown_and_counted_although_they_are_hidden() {
+    let tasks = [
+        task(
+            json!({"uuid": "kept", "project": "home.garden", "tags": ["a"], "status": "completed"}),
+        ),
+        task(json!({"uuid": "other", "project": "old", "tags": ["b"], "status": "completed"})),
+    ];
+    let mut filter = Filter {
+        hide_completed: true,
+        kept: HashSet::from(["kept".into()]),
+        ..Filter::default()
+    };
+    assert!(filter.shows(&tasks[0], now()));
+    assert!(!filter.shows(&tasks[1], now()));
+    assert_eq!(
+        filter.projects(&tasks, now()),
+        counts(&[("home", 1), ("home.garden", 1)])
+    );
+    assert_eq!(filter.tags(&tasks, now()), counts(&[("a", 1)]));
+
+    // The selection still narrows the rows.
+    filter.tag = Some("b".into());
+    assert!(!filter.shows(&tasks[0], now()));
+}
