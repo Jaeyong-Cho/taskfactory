@@ -813,6 +813,7 @@ impl Taskfactory {
         let Some(task) = self.state.summaries.iter().find(|task| task.uuid == uuid) else {
             return;
         };
+        // For the listing here only. `kept` names it once it is selected or to be selected.
         self.filter.kept.insert(uuid.to_owned());
         let cleared = !self.filter.shows(task, Local::now());
         if cleared {
@@ -987,8 +988,8 @@ impl Taskfactory {
         }
     }
 
-    /// The Tasks that stay listed although completed ones are hidden: those with an Unseen Change
-    /// and the one whose detail the user has open.
+    /// The Tasks that stay listed even if completed while completed ones are hidden: those with an
+    /// Unseen Change, the one to be selected and those whose detail the user has open.
     fn kept(&self, cx: &App) -> HashSet<String> {
         let dialog = self.expanded.detail.as_ref();
         self.unseen
@@ -1022,7 +1023,7 @@ impl Taskfactory {
         {
             self.selecting = Some(uuid);
         }
-        self.show_rows(cx);
+        self.show_page(cx);
     }
 
     /// Lists the activity counts, projects, tags and rows that the `State` and the `Filter` give.
@@ -1045,11 +1046,16 @@ impl Taskfactory {
             .collect();
     }
 
-    /// Lists anew and loads the page, or the last one if there are now fewer. A Task that is yet
-    /// to be selected may have moved to another page.
+    /// Lists anew and shows the page of what is listed.
     fn show_rows(&mut self, cx: &mut Context<Self>) {
         self.filter.kept = self.kept(cx);
         self.list_rows();
+        self.show_page(cx);
+    }
+
+    /// Loads the page of the listed rows, or the last one if there are now fewer. A Task that is
+    /// yet to be selected may have moved to another page.
+    fn show_page(&mut self, cx: &mut Context<Self>) {
         if let Some(uuid) = &self.selecting
             && let Some(position) = self.rows.iter().position(|row| row == uuid)
         {

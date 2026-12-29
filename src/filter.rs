@@ -66,7 +66,7 @@ pub(crate) fn within(project: &str, ancestor: &str) -> bool {
 #[derive(Default)]
 pub struct Filter {
     pub hide_completed: bool,
-    /// The UUIDs of the completed Tasks that count although `hide_completed` is set.
+    /// The UUIDs of the Tasks that count even if completed while `hide_completed` is set.
     pub kept: HashSet<String>,
     pub project: Option<String>,
     pub tag: Option<String>,
