@@ -253,3 +253,28 @@ fn the_days_reach_around_now_and_every_shape() {
     assert_eq!(wide.days, 3 + 30 + 30 + 1);
     assert_eq!(wide.days_to(at(1)), 3.5);
 }
+
+#[test]
+fn arrows_join_the_selected_task_to_what_it_waits_for_and_what_waits_for_it() {
+    let tasks = [
+        ("first", scheduled(2)),
+        ("needed", after(&["first"], scheduled(3))),
+        // `hidden` is not among the rows below.
+        ("selected", after(&["needed", "hidden"], scheduled(4))),
+        ("waiting", after(&["selected"], scheduled(5))),
+        ("later", after(&["waiting"], scheduled(6))),
+        ("hidden", after(&["selected"], scheduled(7))),
+    ];
+    let all: Tasks = tasks
+        .into_iter()
+        .map(|(uuid, task)| (uuid.to_owned(), task))
+        .collect();
+    let rows: Vec<String> = ["first", "needed", "selected", "waiting", "later"]
+        .map(str::to_owned)
+        .into();
+    let timeline = Timeline::new(&rows, &all, now());
+    // Line 0 heads the group of the Tasks without a project.
+    assert_eq!(timeline.arrows("selected", &all), [(2, 3), (3, 4)]);
+    assert_eq!(timeline.arrows("first", &all), [(1, 2)]);
+    assert_eq!(timeline.arrows("hidden", &all), []);
+}
